@@ -1,0 +1,20 @@
+{
+  "name": "bazaar-seller-agent",
+  "version": "1.0.0",
+  "description": "Mastra service that registers Bazaar shops over WhatsApp.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [],
+  "type": "module",
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.109",
+    "@mastra/core": "^1.91.0",
+    "ai": "^7.1.15",
+    "zod": "^4.6.7"
+  },
+  "private": true
+}

@@ -1,0 +1,433 @@
+import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
+import { category, kind } from "./schema";
+
+/**
+ * Seller-side functions. Every call carries the caller's Better Auth JWT, so the
+ * owner is `ctx.auth.getUserIdentity().subject` — never an argument. A caller
+ * cannot ask for another seller's data by passing an id, which is what made the
+ * old `ownerId`/`ownerKey` pair leak when the deployment was public.
+ */
+
+const MAX_SHOPS_PER_SELLER = 5;
+
+function slugify(name: string) {
+  const base = name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return base || "shop";
+}
+
+async function uniqueSlug(ctx: MutationCtx, name: string) {
+  const base = slugify(name);
+  for (let suffix = 1; suffix < 50; suffix += 1) {
+    const candidate = suffix === 1 ? base : `${base}-${suffix}`;
+    const taken = await ctx.db
+      .query("shops")
+      .withIndex("by_slug", (q) => q.eq("slug", candidate))
+      .unique();
+    if (!taken) return candidate;
+  }
+  return `${base}-${Date.now().toString(36)}`;
+}
+
+/** The signed-in seller's Better Auth user id, or a throw. */
+async function requireOwner(ctx: MutationCtx | QueryCtx) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new Error("Sign in to manage your shop");
+  return identity.subject;
+}
+
+/** Reads may run before the session resolves; they get an empty result instead of a throw. */
+async function optionalOwner(ctx: QueryCtx) {
+  const identity = await ctx.auth.getUserIdentity();
+  return identity?.subject ?? null;
+}
+
+async function ownedShop(ctx: MutationCtx | QueryCtx, shopId: Id<"shops">) {
+  const ownerId = await requireOwner(ctx);
+  const shop = await ctx.db.get(shopId);
+  if (!shop) throw new Error("Shop not found");
+  if (!shop.ownerId || shop.ownerId !== ownerId) throw new Error("That shop is not yours");
+  return shop;
+}
+
+async function bookingShop(ctx: MutationCtx, bookingId: Id<"bookings">) {
+  const booking = await ctx.db.get(bookingId);
+  if (!booking) throw new Error("Request not found");
+  const shop = await ownedShop(ctx, booking.shopId);
+  return { booking, shop };
+}
+
+function shopSummary(shop: Doc<"shops">) {
+  return {
+    id: shop._id,
+    slug: shop.slug,
+    name: shop.name,
+    kind: shop.kind,
+    category: shop.category,
+    city: shop.city,
+    neighborhood: shop.neighborhood,
+    address: shop.address,
+    blurb: shop.blurb,
+    phone: shop.phone ?? "",
+    open: shop.open,
+    close: shop.close,
+    rating: shop.rating,
+    reviews: shop.reviews,
+    source: shop.source ?? "web",
+    createdAt: shop._creationTime,
+  };
+}
+
+/** Everything the signed-in seller owns: shops, their deals and requests. */
+export const mine = query({
+  args: {},
+  handler: async (ctx) => {
+    const ownerId = await optionalOwner(ctx);
+    if (!ownerId) return [];
+    const shops = await ctx.db
+      .query("shops")
+      .withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId))
+      .collect();
+
+    return await Promise.all(
+      shops.map(async (shop) => {
+        const [deals, bookings, photoUrl, catalog, channel] = await Promise.all([
+          ctx.db
+            .query("deals")
+            .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+            .order("desc")
+            .collect(),
+          ctx.db
+            .query("bookings")
+            .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+            .order("desc")
+            .collect(),
+          shop.photoId ? ctx.storage.getUrl(shop.photoId) : Promise.resolve(null),
+          ctx.db
+            .query("catalogItems")
+            .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+            .collect(),
+          ctx.db
+            .query("sellerChannels")
+            .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+            .first(),
+        ]);
+
+        return {
+          ...shopSummary(shop),
+          photoUrl,
+          channel: channel ? { waId: channel.waId, displayName: channel.displayName ?? null } : null,
+          catalog: catalog
+            .map((item) => ({
+              id: item._id,
+              name: item.name,
+              price: item.price,
+              currency: item.currency,
+              unit: item.unit ?? null,
+              available: item.available,
+              source: item.source,
+              updatedAt: item.updatedAt,
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+          deals: deals.map((deal) => ({
+            id: deal._id,
+            title: deal.title,
+            detail: deal.detail,
+            pct: deal.pct,
+            startsAt: deal.startsAt,
+            endsAt: deal.endsAt,
+            active: deal.active,
+            source: deal.source,
+          })),
+          requests: bookings.map((booking) => ({
+            id: booking._id,
+            itemName: booking.itemName,
+            qty: booking.qty,
+            kind: booking.kind,
+            status: booking.status ?? "pending",
+            customerName: booking.customerName ?? "",
+            contact: booking.contact ?? "",
+            note: booking.note ?? "",
+            reply: booking.reply ?? "",
+            at: booking.at,
+            repliedAt: booking.repliedAt ?? null,
+          })),
+        };
+      }),
+    );
+  },
+});
+
+/** Shops posted from this device before sign-in, now attached to the account. */
+export const claimDeviceShops = mutation({
+  args: { deviceToken: v.string() },
+  handler: async (ctx, { deviceToken }) => {
+    const ownerId = await requireOwner(ctx);
+    const shops = await ctx.db
+      .query("shops")
+      .withIndex("by_owner", (q) => q.eq("ownerToken", deviceToken))
+      .collect();
+
+    let claimed = 0;
+    for (const shop of shops) {
+      if (shop.ownerId && shop.ownerId !== ownerId) continue;
+      await ctx.db.patch(shop._id, { ownerId });
+      claimed += 1;
+    }
+    return claimed;
+  },
+});
+
+export const create = mutation({
+  args: {
+    name: v.string(),
+    kind,
+    category,
+    city: v.string(),
+    neighborhood: v.string(),
+    address: v.string(),
+    blurb: v.string(),
+    phone: v.optional(v.string()),
+    lat: v.number(),
+    lng: v.number(),
+    open: v.number(),
+    close: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const ownerId = await requireOwner(ctx);
+    const existing = await ctx.db
+      .query("shops")
+      .withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId))
+      .collect();
+    if (existing.length >= MAX_SHOPS_PER_SELLER) {
+      throw new Error(`You can run up to ${MAX_SHOPS_PER_SELLER} shops from one account`);
+    }
+
+    const slug = await uniqueSlug(ctx, args.name);
+    const id = await ctx.db.insert("shops", {
+      slug,
+      name: args.name,
+      kind: args.kind,
+      category: args.category,
+      city: args.city,
+      neighborhood: args.neighborhood,
+      address: args.address,
+      lat: args.lat,
+      lng: args.lng,
+      rating: 0,
+      reviews: 0,
+      open: args.open,
+      close: args.close,
+      blurb: args.blurb,
+      tags: [],
+      phone: args.phone,
+      ownerToken: "account",
+      ownerId,
+    });
+    return { id, slug };
+  },
+});
+
+export const update = mutation({
+  args: {
+    shopId: v.id("shops"),
+    name: v.optional(v.string()),
+    neighborhood: v.optional(v.string()),
+    address: v.optional(v.string()),
+    blurb: v.optional(v.string()),
+    phone: v.optional(v.string()),
+    open: v.optional(v.number()),
+    close: v.optional(v.number()),
+  },
+  handler: async (ctx, { shopId, ...patch }) => {
+    await ownedShop(ctx, shopId);
+    const next = Object.fromEntries(
+      Object.entries(patch).filter(([, value]) => value !== undefined),
+    );
+    await ctx.db.patch(shopId, next);
+    return true;
+  },
+});
+
+export const publishDeal = mutation({
+  args: {
+    shopId: v.id("shops"),
+    title: v.string(),
+    detail: v.string(),
+    pct: v.number(),
+    minutes: v.number(),
+  },
+  handler: async (ctx, { shopId, title, detail, pct, minutes }) => {
+    await ownedShop(ctx, shopId);
+    const now = Date.now();
+    const id = await ctx.db.insert("deals", {
+      shopId,
+      title,
+      detail,
+      pct,
+      startsAt: now,
+      endsAt: now + Math.max(5, Math.min(minutes, 60 * 24 * 14)) * 60_000,
+      source: "app",
+      active: true,
+    });
+    return id;
+  },
+});
+
+export const expireDeal = mutation({
+  args: { dealId: v.id("deals") },
+  handler: async (ctx, { dealId }) => {
+    const deal = await ctx.db.get(dealId);
+    if (!deal) throw new Error("Deal not found");
+    await ownedShop(ctx, deal.shopId);
+    await ctx.db.patch(dealId, { active: false, endsAt: Math.min(deal.endsAt, Date.now()) });
+    return true;
+  },
+});
+
+export const setRequestStatus = mutation({
+  args: {
+    bookingId: v.id("bookings"),
+    status: v.union(v.literal("pending"), v.literal("confirmed"), v.literal("declined")),
+  },
+  handler: async (ctx, { bookingId, status }) => {
+    await bookingShop(ctx, bookingId);
+    await ctx.db.patch(bookingId, { status });
+    return true;
+  },
+});
+
+export const replyToRequest = mutation({
+  args: { bookingId: v.id("bookings"), reply: v.string() },
+  handler: async (ctx, { bookingId, reply }) => {
+    await bookingShop(ctx, bookingId);
+    await ctx.db.patch(bookingId, {
+      reply: reply.slice(0, 800),
+      status: "confirmed",
+      repliedAt: Date.now(),
+    });
+    return true;
+  },
+});
+
+/** Close a shop: removes it, its deals and its requests. */
+export const remove = mutation({
+  args: { shopId: v.id("shops") },
+  handler: async (ctx, { shopId }) => {
+    await ownedShop(ctx, shopId);
+    const [deals, bookings] = await Promise.all([
+      ctx.db
+        .query("deals")
+        .withIndex("by_shop", (q) => q.eq("shopId", shopId))
+        .collect(),
+      ctx.db
+        .query("bookings")
+        .withIndex("by_shop", (q) => q.eq("shopId", shopId))
+        .collect(),
+    ]);
+    await Promise.all([
+      ...deals.map((deal) => ctx.db.delete(deal._id)),
+      ...bookings.map((booking) => ctx.db.delete(booking._id)),
+    ]);
+    await ctx.db.delete(shopId);
+    return true;
+  },
+});
+
+export const attachPhoto = mutation({
+  args: { shopId: v.id("shops"), photoId: v.id("_storage") },
+  handler: async (ctx, { shopId, photoId }) => {
+    await ownedShop(ctx, shopId);
+    await ctx.db.patch(shopId, { photoId });
+    return await ctx.storage.getUrl(photoId);
+  },
+});
+
+/** Add or reprice an item from the dashboard; the WhatsApp agent writes the same table. */
+export const upsertCatalogItem = mutation({
+  args: {
+    shopId: v.id("shops"),
+    name: v.string(),
+    price: v.number(),
+    unit: v.optional(v.string()),
+  },
+  handler: async (ctx, { shopId, name, price, unit }) => {
+    await ownedShop(ctx, shopId);
+    const clean = name.trim().slice(0, 80);
+    if (!clean) throw new Error("Give the item a name");
+    if (!Number.isFinite(price) || price < 0) throw new Error("Price must be zero or more");
+    const trimmedUnit = unit?.trim() || undefined;
+    const match = await ctx.db
+      .query("catalogItems")
+      .withIndex("by_shop_name", (q) => q.eq("shopId", shopId).eq("name", clean))
+      .first();
+    if (match) {
+      await ctx.db.patch(match._id, {
+        price,
+        unit: trimmedUnit,
+        available: true,
+        source: "manual",
+        updatedAt: Date.now(),
+      });
+      return match._id;
+    }
+    return ctx.db.insert("catalogItems", {
+      shopId,
+      name: clean,
+      price,
+      currency: "NGN",
+      unit: trimmedUnit,
+      tags: [],
+      available: true,
+      source: "manual",
+      updatedAt: Date.now(),
+    });
+  },
+});
+
+export const setCatalogAvailability = mutation({
+  args: { shopId: v.id("shops"), itemId: v.id("catalogItems"), available: v.boolean() },
+  handler: async (ctx, { shopId, itemId, available }) => {
+    await ownedShop(ctx, shopId);
+    const item = await ctx.db.get(itemId);
+    if (!item || item.shopId !== shopId) throw new Error("Item not found");
+    await ctx.db.patch(itemId, { available, updatedAt: Date.now() });
+  },
+});
+
+export const removeCatalogItem = mutation({
+  args: { shopId: v.id("shops"), itemId: v.id("catalogItems") },
+  handler: async (ctx, { shopId, itemId }) => {
+    await ownedShop(ctx, shopId);
+    const item = await ctx.db.get(itemId);
+    if (!item || item.shopId !== shopId) throw new Error("Item not found");
+    await ctx.db.delete(itemId);
+  },
+});
+
+/** A WhatsApp seller types the code the bot sent them to attach that shop to this account. */
+export const claimByCode = mutation({
+  args: { code: v.string() },
+  handler: async (ctx, { code }) => {
+    const ownerId = await requireOwner(ctx);
+    const clean = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (clean.length < 4) throw new Error("Enter the code from your WhatsApp chat");
+    const shop = await ctx.db
+      .query("shops")
+      .withIndex("by_claimCode", (q) => q.eq("claimCode", clean))
+      .first();
+    if (!shop) throw new Error("That code does not match a shop");
+    if (shop.ownerId && shop.ownerId !== ownerId) {
+      throw new Error("That shop is already linked to another account");
+    }
+    await ctx.db.patch(shop._id, { ownerId, claimCode: undefined });
+    return { shopId: shop._id, name: shop.name };
+  },
+});
