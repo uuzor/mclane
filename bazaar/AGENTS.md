@@ -496,6 +496,17 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
 
 ## Deployment notes
 
+- The agent runtime proxies `https://work-<id>.prod-runtime.all-hands.dev` to port **12000**, not
+  8080. `startup.sh` runs vite with `--port 12000`; a dev server left on 8080 answers locally but the
+  public URL 502s. `src/lib/auth/preview.ts` lists `*.prod-runtime.all-hands.dev` in
+  `PREVIEW_ALLOWED_HOSTS` — without it email/password sign-in fails with "Invalid origin".
+- The dev auth database is PGLite in memory, so a sandbox restart drops every account while the
+  shops in Convex keep their old `ownerId`. Recover with `npx convex run demo:detachShop
+  '{"slug":"adeola-fabrics"}'`, `npx convex run demo:mintClaimCode '{"slug":"adeola-fabrics"}'`, then
+  sign up again and paste the code into `/seller/settings`.
+- `npm run build` emits `.vercel/output` (nitro `vercel` preset). Verify it locally with
+  `PORT=8081 npx srvx --static $PWD/.vercel/output/static $PWD/.vercel/output/functions/__server.func/index.mjs`
+  — the paths must be absolute, srvx resolves `--static` relative to the entry file.
 - Convex: `CONVEX_DEPLOY_KEY=... npx convex deploy --yes` pushes functions and regenerates
   `convex/_generated/`. Deployment `helpful-nightingale-562` (`https://helpful-nightingale-562.convex.cloud`,
   HTTP actions `https://helpful-nightingale-562.convex.site`). `VITE_CONVEX_URL` lives in
