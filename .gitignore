@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.vercel/
+.nitro/
+.output/
+dist/
+.agents_tmp/
+*.log
+
+.grok/
+screenshots/
