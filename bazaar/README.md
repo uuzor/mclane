@@ -4,7 +4,8 @@ Bazaar is a map-first directory of the shops, resellers and suppliers near you. 
 what is open right now and what is on offer today. Sellers keep their stock, prices and deals
 up to date from a dashboard, or straight from WhatsApp.
 
-**[Open the live app](https://work-1-lazqqodiucrqnouo.prod-runtime.all-hands.dev/)**
+**[Live demo](https://bazaar-mauve-delta.vercel.app)** ·
+**[Preview build](https://work-1-lazqqodiucrqnouo.prod-runtime.all-hands.dev/)**
 
 <img src="docs/img/buyer-explore.jpg" width="300" alt="Bazaar explore feed on a phone">
 
@@ -92,6 +93,11 @@ app still runs, but it reads the bundled sample data instead of live tables.
 Sign in with `adeola@bazaar.test` / `bazaar-test-123` to see the seller side. The shop is
 `/shop/adeola-fabrics`; the buyer side needs no account.
 
+Accounts live in the app database. On a single server (local dev, the preview host) the embedded
+PGlite instance is enough. On serverless hosting each instance starts with its own empty database, so
+seller sign-in needs a real Postgres behind `DATABASE_URL` — without it the buyer side works and
+sign-in silently fails.
+
 ## Deploy
 
 Backend, from the project root:
@@ -101,9 +107,17 @@ npx convex deploy          # reads CONVEX_DEPLOY_KEY
 ```
 
 Frontend on Vercel: import the repository, keep the default build command, and set
-`VITE_CONVEX_URL`, `VITE_CONVEX_SITE_URL`, `CONVEX_SITE_URL`, `VITE_MAPBOX_TOKEN` and
-`BETTER_AUTH_URL` (the production URL) in the project settings. Vite bakes `VITE_*` values in
-at build time, so change them before you build.
+`VITE_CONVEX_URL`, `VITE_CONVEX_SITE_URL`, `CONVEX_SITE_URL`, `VITE_MAPBOX_TOKEN`,
+`BETTER_AUTH_URL` (the production URL) and `DATABASE_URL` in the project settings. Vite bakes
+`VITE_*` values in at build time, so change them before you build.
+
+From a terminal, with `VERCEL_TOKEN` in `.env`:
+
+```bash
+npm run build                                  # emits .vercel/output
+npx vercel link --yes --project bazaar
+npx vercel deploy --prebuilt --prod --yes
+```
 
 ## Tests
 
