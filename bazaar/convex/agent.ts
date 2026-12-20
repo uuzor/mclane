@@ -284,6 +284,10 @@ export const upsertCatalog = internalMutation({
         price: v.number(),
         currency: v.optional(v.string()),
         unit: v.optional(v.string()),
+        category: v.optional(v.string()),
+        description: v.optional(v.string()),
+        stock: v.optional(v.number()),
+        imageId: v.optional(v.id("_storage")),
         tags: v.optional(v.array(v.string())),
         source: v.union(
           v.literal("voice"),
@@ -309,13 +313,19 @@ export const upsertCatalog = internalMutation({
       const name = item.name.trim();
       if (!name || !Number.isFinite(item.price) || item.price < 0) continue;
       const match = byName.get(name.toLowerCase());
+      const stock =
+        item.stock === undefined ? undefined : Math.max(0, Math.round(item.stock));
       if (match) {
         await ctx.db.patch(match._id, {
           price: item.price,
           currency: item.currency ?? match.currency,
           unit: item.unit === "" ? undefined : (item.unit ?? match.unit),
+          category: item.category?.trim().slice(0, 40) || match.category,
+          description: item.description?.trim().slice(0, 240) || match.description,
+          stock,
+          available: stock === undefined || stock > 0,
+          ...(item.imageId ? { imageId: item.imageId } : {}),
           tags: item.tags ?? match.tags,
-          available: true,
           source: item.source,
           updatedAt: now,
         });
@@ -327,8 +337,12 @@ export const upsertCatalog = internalMutation({
           price: item.price,
           currency: item.currency ?? "NGN",
           unit: item.unit,
+          category: item.category?.trim().slice(0, 40) || undefined,
+          description: item.description?.trim().slice(0, 240) || undefined,
+          stock,
+          imageId: item.imageId,
           tags: item.tags ?? [],
-          available: true,
+          available: stock === undefined || stock > 0,
           source: item.source,
           updatedAt: now,
         });

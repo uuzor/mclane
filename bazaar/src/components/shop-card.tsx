@@ -21,7 +21,7 @@ export function ShopCard({
     >
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <div className="relative size-16 shrink-0">
-          <img src={cat.image} alt="" className="size-16 rounded-2xl object-cover" />
+          <img src={shop.coverUrl || cat.image} alt="" className="size-16 rounded-2xl object-cover" />
           <span className="absolute -bottom-1 -right-1 grid size-6 place-items-center rounded-lg border-2 border-surface text-white" style={{ background: kind.color }}>
             <Icon className="size-3.5" strokeWidth={2.4} />
           </span>
@@ -29,10 +29,16 @@ export function ShopCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <h3 className="truncate text-[15px] font-semibold">{shop.name}</h3>
-            <span className="inline-flex shrink-0 items-center gap-1 text-[13px] tabular-nums text-muted">
-              <Star className="size-3.5 fill-orange text-orange" />
-              {shop.rating.toFixed(1)}
-            </span>
+            {shop.reviews > 0 ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-[13px] tabular-nums text-muted">
+                <Star className="size-3.5 fill-orange text-orange" />
+                {shop.rating.toFixed(1)}
+              </span>
+            ) : (
+              <span className="shrink-0 rounded-full border border-line px-2 py-0.5 text-[11px] font-semibold text-teal">
+                New
+              </span>
+            )}
           </div>
           <p className="truncate text-[13px] text-muted">
             {kind.label.replace(/s$/, "")} · {cat.label}

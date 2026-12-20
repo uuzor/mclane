@@ -22,6 +22,7 @@ import {
   PackageX,
   Plus,
   Sparkles,
+  Star,
   Store,
   Users,
   Wallet,
@@ -53,6 +54,7 @@ const feedIcon = {
   deal_ended: BellOff,
   catalog: Package,
   shop: Store,
+  review: Star,
 } as const;
 
 function OverviewPage() {
@@ -137,7 +139,7 @@ function OverviewPage() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-5">
         <Stat
           label="Waiting on you"
           value={totals.pending}
@@ -152,18 +154,29 @@ function OverviewPage() {
           icon={Users}
         />
         <Stat
-          label="Confirmed value"
+          label="Confirmed"
           value={nairaShort(totals.confirmedValue)}
           hint={`${totals.confirmed} confirmed · ${nairaShort(totals.pendingValue)} pending`}
           icon={Wallet}
           tone="green"
         />
         <Stat
-          label="Requests this week"
+          label="This week"
           value={lastWeek}
           hint={delta === null ? "first week" : `${delta >= 0 ? "+" : ""}${delta}% vs last week`}
           icon={CircleDollarSign}
           tone={delta !== null && delta > 0 ? "teal" : "plain"}
+        />
+        <Stat
+          label="Rating"
+          value={totals.reviewCount ? totals.rating.toFixed(1) : "New"}
+          hint={
+            totals.reviewCount
+              ? `${totals.reviewCount} review${totals.reviewCount === 1 ? "" : "s"}`
+              : "no reviews yet"
+          }
+          icon={Star}
+          tone={totals.reviewCount ? "orange" : "plain"}
         />
       </div>
 
@@ -357,6 +370,14 @@ function OverviewPage() {
               to="/seller/customers"
             />
             <HealthRow
+              icon={CheckCircle2}
+              label="Picked up"
+              value={`${totals.completed}`}
+              note={`${nairaShort(totals.completedValue)} handed over`}
+              tone="teal"
+              to="/seller/requests"
+            />
+            <HealthRow
               icon={PackageX}
               label="Confirmation rate"
               value={`${confirmationRate}%`}
@@ -397,7 +418,9 @@ function FeedRow({ event, unread }: { event: SellerFeedEvent; unread: boolean })
           ? "green"
           : event.kind === "deal_ended"
             ? "orange"
-            : "plain";
+            : event.kind === "review"
+              ? "orange"
+              : "plain";
 
   return (
     <li>

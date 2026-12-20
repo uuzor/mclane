@@ -393,12 +393,16 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
   - `/seller` overview (`seller.index.tsx`): attention items, KPI tiles, 14-day requests chart
     (recharts), an activity feed with read-state (`sellerSeen` table, "Mark read" persists),
     top-requested items and shop health.
-  - `/seller/requests` — confirm, decline, reply, jump to WhatsApp; filter by status and shop.
+  - `/seller/requests` — confirm, quote a price, decline with a reason, mark picked up, reply,
+    jump to WhatsApp; tabs for pending / quotes / confirmed / completed / declined / all, plus a
+    shop filter.
   - `/seller/catalog` — inline price edits, sold-out toggle, delete, add item; the same
     `catalogItems` rows the WhatsApp bot writes.
   - `/seller/customers` — one row per contact with request counts, asked-for value and expandable
     history; derived in `convex/sellerInsights.ts` from bookings + `customerName`/`contact`.
   - `/seller/deals` — publish with discount slider and duration, live countdowns, end deal.
+  - `/seller/reviews` — rating summary, star distribution, every review with Hide/Unhide
+    (`reviews:setVisibility`); hiding drops it out of the shop's public average.
   - `/seller/settings` — per-shop details, photo upload, trading hours, copy shop link, close shop,
     add shop, and link a WhatsApp shop by claim code.
 - `convex/sellerInsights.ts` owns `overview` (KPIs, 14-day series, top items, attention, feed) and
@@ -430,13 +434,79 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
 - `migrations/0002_jwks.sql` is the JWT plugin's key table; the migration-plan test lists both
   shipped migrations.
 - Claim codes: `seller:claimByCode` refuses a shop whose `ownerId` belongs to another account. A
-  shop seeded over WhatsApp before the account existed can carry a stale `ownerId`; clear it once
-  (`npx convex run` on a throwaway internal mutation, or a data edit) before linking.
+  shop seeded over WhatsApp before the account existed can carry a stale `ownerId`. The dev auth
+  database is **in-memory PGLite**, so every dev-server restart deletes users and orphans their
+  shops; `npx convex run demo:detachShop '{"slug":"..."}'` clears the stale owner, then
+  `demo:mintClaimCode` prints a code to link the shop to the new account.
+
+## Bookings, quotes and reviews (phases 2–3)
+
+- One `bookings` table drives both sides. Statuses: `pending` → `confirmed` | `declined` |
+  `cancelled`, `confirmed` → `completed`, and `pending` → `expired`. `convex/bookings.ts` owns the
+  buyer mutations (`add`, `cancel`, `acceptQuote`, `claimDevice`) and `convex/seller.ts` the seller
+  ones (`setRequestStatus`, `quote`, `reply`).
+- A quote is a price on a pending request: `seller:quote` writes `quoteAmount`/`quoteNote` and
+  leaves the status pending; `bookings:acceptQuote` flips it to confirmed and stamps
+  `confirmedAt`. Only a confirmed booking can be completed, and only completed/confirmed bookings
+  can be reviewed.
+- `convex/reviews.ts` enforces verified purchases: one review per booking, the booking must belong
+  to the caller's device (or account) and be confirmed/completed. `recomputeShopRating` rewrites
+  `shops.rating`/`shops.reviews` from published rows, so the map card and shop page agree.
+- Shops with no reviews show "New on Bazaar" instead of a 0.0 star rating (`shop-card.tsx`,
+  `shop.$id.tsx`); the shop page's About tab lists the latest published reviews.
+- `/bookings` is the buyer's ledger: status chip, quote block with Accept/Decline, seller reply,
+  decline reason, Cancel while pending, Leave a review once picked up, and Remove afterwards.
+- `src/lib/convex.ts` is still the single buyer client: `useConvexBookings`, `useMyReviews`,
+  `useShopReviews`, and the mutation helpers `cancelBooking`, `acceptQuote`, `addReview`.
 - New shops get the chosen city's centre with a small jitter (`createSellerShop`), so they appear on
   the map without a pin-drop step.
 
+## Catalog detail: photos, categories, stock (phases 2–3)
+
+- `catalogItems` carries `category`, `description`, `stock` and `imageId` on top of name/price/unit.
+  `stock` is `undefined` for untracked items, `0` for sold out. `available` is the seller's switch and
+  is forced off whenever stock hits 0 (`stockAllowsSale` in `convex/lib/stock.ts`).
+- Three writers, one shape: the WhatsApp bot (`convex/agent.ts` `upsertCatalog`, HTTP `catalog.upsert`),
+  the seller dashboard (`seller:upsertCatalogItem`, `setCatalogStock`, `setCatalogAvailability`,
+  `catalog:attachImage`, `catalog:bulkPrice`, `catalog:reorder`) and the demo seed
+  (`demo:seedCatalogDetail`).
+- `convex/catalog.ts` `forShop({ slug })` is the public read for the shop page: items sorted by
+  `sortOrder`, then name, plus the distinct category list. `src/lib/convex/hooks.ts`
+  `useShopCatalog` wraps it.
+- `/catalog` on the HTTP router returns the same additive fields (`category`, `stock`, `available`) so
+  the bot's read and the web page never disagree.
+- `convex/lib/stock.ts` `adjustStock` is called from `seller:setRequestStatus` (confirm consumes,
+  decline restores) and `bookings:cancel` (restores). `bookings:add` refuses a sold-out item.
+- `shops.list` returns `photoUrl` (the shop's own photo) and `coverUrl` (that photo, else the first
+  item photo). Map cards use `coverUrl`; the shop hero uses `photoUrl` and falls back to the category
+  illustration, so a square product shot never becomes a wide banner.
+- Buyer shop page (`src/routes/shop.$id.tsx`): search box, category groups with the uncategorised
+  bucket last, photo tiles, "SOLD OUT"/"N left" badges, and a quantity stepper that caps at stock and
+  hands the count to the reservation sheet.
+- Seller catalog page (`src/routes/seller.catalog.tsx`): stat row (items, sold out, missing photo,
+  average price), category chips, inline price and stock steppers, availability toggle, per-item
+  photo upload, and an add-item form that takes name, price, unit, category and stock.
+
+## Map
+
+- `src/lib/mapbox.ts` prefers the Mapbox dark style, but probes one vector tile first: a public token
+  scoped to a URL allowlist still serves the style document and then 403s every tile, which leaves
+  the pins floating on an empty canvas. When the probe fails (or `VITE_MAPBOX_TOKEN` is empty) the map
+  uses `FALLBACK_STYLE`, a keyless Esri dark canvas with a labels overlay, so streets render anyway.
+
 ## Deployment notes
 
+- The agent runtime proxies `https://work-<id>.prod-runtime.all-hands.dev` to port **12000**, not
+  8080. `startup.sh` runs vite with `--port 12000`; a dev server left on 8080 answers locally but the
+  public URL 502s. `src/lib/auth/preview.ts` lists `*.prod-runtime.all-hands.dev` in
+  `PREVIEW_ALLOWED_HOSTS` — without it email/password sign-in fails with "Invalid origin".
+- The dev auth database is PGLite in memory, so a sandbox restart drops every account while the
+  shops in Convex keep their old `ownerId`. Recover with `npx convex run demo:detachShop
+  '{"slug":"adeola-fabrics"}'`, `npx convex run demo:mintClaimCode '{"slug":"adeola-fabrics"}'`, then
+  sign up again and paste the code into `/seller/settings`.
+- `npm run build` emits `.vercel/output` (nitro `vercel` preset). Verify it locally with
+  `PORT=8081 npx srvx --static $PWD/.vercel/output/static $PWD/.vercel/output/functions/__server.func/index.mjs`
+  — the paths must be absolute, srvx resolves `--static` relative to the entry file.
 - Convex: `CONVEX_DEPLOY_KEY=... npx convex deploy --yes` pushes functions and regenerates
   `convex/_generated/`. Deployment `helpful-nightingale-562` (`https://helpful-nightingale-562.convex.cloud`,
   HTTP actions `https://helpful-nightingale-562.convex.site`). `VITE_CONVEX_URL` lives in

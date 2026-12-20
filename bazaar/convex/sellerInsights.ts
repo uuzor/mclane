@@ -1,4 +1,3 @@
-import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
@@ -15,7 +14,7 @@ const FEED_LIMIT = 40;
 
 type FeedEvent = {
   id: string;
-  kind: "request" | "reply" | "deal" | "deal_ended" | "catalog" | "shop";
+  kind: "request" | "reply" | "deal" | "deal_ended" | "catalog" | "shop" | "review";
   title: string;
   body: string;
   at: number;
@@ -41,6 +40,10 @@ type SellerOverview = {
     requestsLast7: number;
     confirmedValue: number;
     pendingValue: number;
+    completed: number;
+    completedValue: number;
+    rating: number;
+    reviewCount: number;
     quotes: number;
     reserves: number;
   };
@@ -57,6 +60,7 @@ type ShopRow = {
   bookings: Doc<"bookings">[];
   deals: Doc<"deals">[];
   catalog: Doc<"catalogItems">[];
+  reviews: Doc<"reviews">[];
 };
 
 async function requireOwner(ctx: QueryCtx | MutationCtx) {
@@ -89,6 +93,10 @@ function emptyOverview(): SellerOverview {
       requestsLast7: 0,
       confirmedValue: 0,
       pendingValue: 0,
+      completed: 0,
+      completedValue: 0,
+      rating: 0,
+      reviewCount: 0,
       quotes: 0,
       reserves: 0,
     },
@@ -109,7 +117,7 @@ async function ownerRows(ctx: QueryCtx, ownerId: string): Promise<ShopRow[]> {
 
   return await Promise.all(
     shops.map(async (shop) => {
-      const [bookings, deals, catalog] = await Promise.all([
+      const [bookings, deals, catalog, reviews] = await Promise.all([
         ctx.db
           .query("bookings")
           .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
@@ -123,8 +131,12 @@ async function ownerRows(ctx: QueryCtx, ownerId: string): Promise<ShopRow[]> {
           .query("catalogItems")
           .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
           .collect(),
+        ctx.db
+          .query("reviews")
+          .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+          .collect(),
       ]);
-      return { shop, bookings, deals, catalog };
+      return { shop, bookings, deals, catalog, reviews };
     }),
   );
 }
@@ -159,7 +171,7 @@ function customerKey(booking: Doc<"bookings">) {
 function buildFeed(rows: ShopRow[], now: number): FeedEvent[] {
   const events: FeedEvent[] = [];
 
-  for (const { shop, bookings, deals, catalog } of rows) {
+  for (const { shop, bookings, deals, catalog, reviews } of rows) {
     events.push({
       id: `shop-${shop._id}`,
       kind: "shop",
@@ -198,6 +210,20 @@ function buildFeed(rows: ShopRow[], now: number): FeedEvent[] {
           href: "/seller/requests",
         });
       }
+    }
+
+    for (const review of reviews) {
+      if (review.status !== "published") continue;
+      events.push({
+        id: `review-${review._id}`,
+        kind: "review",
+        title: `${review.authorName} rated ${shop.name} ${review.rating}★`,
+        body: review.text ? `“${review.text.slice(0, 120)}”` : "",
+        at: review.createdAt,
+        shopId: shop._id,
+        shopName: shop.name,
+        href: "/seller/reviews",
+      });
     }
 
     for (const deal of deals) {
@@ -265,6 +291,17 @@ export const overview = query({
     const pending = all.filter(({ booking }) => (booking.status ?? "pending") === "pending");
     const confirmed = all.filter(({ booking }) => booking.status === "confirmed");
     const declined = all.filter(({ booking }) => booking.status === "declined");
+    const completed = all.filter(({ booking }) => booking.status === "completed");
+    const publishedReviews = rows.flatMap((row) =>
+      row.reviews.filter((review) => review.status === "published"),
+    );
+    const rating = publishedReviews.length
+      ? Math.round(
+          (publishedReviews.reduce((sum, review) => sum + review.rating, 0) /
+            publishedReviews.length) *
+            10,
+        ) / 10
+      : 0;
 
     const customers = new Map<string, { firstAt: number; lastAt: number; count: number }>();
     for (const { booking } of all) {
@@ -314,6 +351,7 @@ export const overview = query({
     );
     const dealsEndingSoon = liveDeals.filter((deal) => deal.endsAt - now < 2 * 60 * 60 * 1000);
     const missingPhoto = rows.filter((row) => !row.shop.photoId).length;
+    const itemsWithoutPhoto = items.filter((item) => !item.imageId).length;
 
     const attention: { id: string; label: string; detail: string; href: string; tone: string }[] = [];
     if (pending.length) {
@@ -344,6 +382,24 @@ export const overview = query({
         tone: "orange",
       });
     }
+    if (!publishedReviews.length) {
+      attention.push({
+        id: "reviews",
+        label: "No reviews yet",
+        detail: "Reviews only come from confirmed bookings. Mark pickups complete to earn them.",
+        href: "/seller/reviews",
+        tone: "teal",
+      });
+    }
+    if (itemsWithoutPhoto) {
+      attention.push({
+        id: "item-photo",
+        label: `${itemsWithoutPhoto} item${itemsWithoutPhoto === 1 ? "" : "s"} have no photo`,
+        detail: "Items with a photo get reserved more often. Add one from the catalog page.",
+        href: "/seller/catalog",
+        tone: "teal",
+      });
+    }
     if (missingPhoto) {
       attention.push({
         id: "photo",
@@ -372,6 +428,10 @@ export const overview = query({
         requestsLast7: all.filter(({ booking }) => booking.at > now - 7 * DAY).length,
         confirmedValue: confirmed.reduce((sum, { booking }) => sum + bookingValue(book, booking), 0),
         pendingValue: pending.reduce((sum, { booking }) => sum + bookingValue(book, booking), 0),
+        completed: completed.length,
+        completedValue: completed.reduce((sum, { booking }) => sum + bookingValue(book, booking), 0),
+        rating,
+        reviewCount: publishedReviews.length,
         quotes: all.filter(({ booking }) => booking.kind === "quote").length,
         reserves: all.filter(({ booking }) => booking.kind === "reserve").length,
       },

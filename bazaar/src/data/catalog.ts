@@ -59,6 +59,9 @@ export type Shop = {
   tags: string[];
   deals: Deal[];
   phone?: string;
+  photoUrl?: string | null;
+  /** Shop photo, or the first item photo when the shop has none. */
+  coverUrl?: string | null;
   mine?: boolean;
 };
 

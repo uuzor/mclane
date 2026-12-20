@@ -88,7 +88,14 @@ export default defineSchema({
     deviceId: v.string(),
     at: v.number(),
     status: v.optional(
-      v.union(v.literal("pending"), v.literal("confirmed"), v.literal("declined")),
+      v.union(
+        v.literal("pending"),
+        v.literal("confirmed"),
+        v.literal("declined"),
+        v.literal("completed"),
+        v.literal("cancelled"),
+        v.literal("expired"),
+      ),
     ),
     contact: v.optional(v.string()),
     /** Name the customer gave when they asked, so the seller knows who they are. */
@@ -96,10 +103,39 @@ export default defineSchema({
     note: v.optional(v.string()),
     reply: v.optional(v.string()),
     repliedAt: v.optional(v.number()),
+    /** Price the seller quoted, in naira; locked once the buyer accepts. */
+    quoteAmount: v.optional(v.number()),
+    quoteNote: v.optional(v.string()),
+    quoteAt: v.optional(v.number()),
+    declineReason: v.optional(v.string()),
+    confirmedAt: v.optional(v.number()),
+    completedAt: v.optional(v.number()),
+    cancelledAt: v.optional(v.number()),
+    /** Better Auth user id once the buyer signs in; merged with deviceId in reads. */
+    buyerId: v.optional(v.string()),
   })
     .index("by_device", ["deviceId"])
+    .index("by_buyer", ["buyerId"])
     .index("by_shop", ["shopId"])
     .index("by_shop_status", ["shopId", "status"]),
+
+  /** A review may only be written against a confirmed or completed booking. */
+  reviews: defineTable({
+    shopId: v.id("shops"),
+    bookingId: v.id("bookings"),
+    deviceId: v.string(),
+    buyerId: v.optional(v.string()),
+    authorName: v.string(),
+    rating: v.number(),
+    text: v.optional(v.string()),
+    createdAt: v.number(),
+    status: v.union(v.literal("published"), v.literal("hidden")),
+  })
+    .index("by_shop", ["shopId"])
+    .index("by_shop_status", ["shopId", "status"])
+    .index("by_booking", ["bookingId"])
+    .index("by_device", ["deviceId"])
+    .index("by_buyer", ["buyerId"]),
 
   saves: defineTable({
     shopId: v.id("shops"),
@@ -181,6 +217,12 @@ export default defineSchema({
     price: v.number(),
     currency: v.string(),
     unit: v.optional(v.string()),
+    category: v.optional(v.string()),
+    description: v.optional(v.string()),
+    /** Undefined means untracked: no count to run down, no sold-out gate. */
+    stock: v.optional(v.number()),
+    imageId: v.optional(v.id("_storage")),
+    sortOrder: v.optional(v.number()),
     tags: v.array(v.string()),
     available: v.boolean(),
     source: v.union(

@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { adjustStock } from "./lib/stock";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
@@ -124,18 +125,30 @@ export const mine = query({
           ...shopSummary(shop),
           photoUrl,
           channel: channel ? { waId: channel.waId, displayName: channel.displayName ?? null } : null,
-          catalog: catalog
-            .map((item) => ({
-              id: item._id,
-              name: item.name,
-              price: item.price,
-              currency: item.currency,
-              unit: item.unit ?? null,
-              available: item.available,
-              source: item.source,
-              updatedAt: item.updatedAt,
-            }))
-            .sort((a, b) => a.name.localeCompare(b.name)),
+          catalog: (
+            await Promise.all(
+              catalog.map(async (item) => ({
+                id: item._id,
+                name: item.name,
+                price: item.price,
+                currency: item.currency,
+                unit: item.unit ?? null,
+                category: item.category ?? null,
+                description: item.description ?? null,
+                stock: item.stock ?? null,
+                imageUrl: item.imageId ? await ctx.storage.getUrl(item.imageId) : null,
+                sortOrder: item.sortOrder ?? null,
+                available: item.available,
+                source: item.source,
+                updatedAt: item.updatedAt,
+              })),
+            )
+          ).sort((a, b) => {
+            const left = a.sortOrder ?? Number.MAX_SAFE_INTEGER;
+            const right = b.sortOrder ?? Number.MAX_SAFE_INTEGER;
+            if (left !== right) return left - right;
+            return a.name.localeCompare(b.name);
+          }),
           deals: deals.map((deal) => ({
             id: deal._id,
             title: deal.title,
@@ -158,6 +171,13 @@ export const mine = query({
             reply: booking.reply ?? "",
             at: booking.at,
             repliedAt: booking.repliedAt ?? null,
+            quoteAmount: booking.quoteAmount ?? null,
+            quoteNote: booking.quoteNote ?? "",
+            quoteAt: booking.quoteAt ?? null,
+            declineReason: booking.declineReason ?? "",
+            confirmedAt: booking.confirmedAt ?? null,
+            completedAt: booking.completedAt ?? null,
+            cancelledAt: booking.cancelledAt ?? null,
           })),
         };
       }),
@@ -292,14 +312,72 @@ export const expireDeal = mutation({
   },
 });
 
+const requestStatus = v.union(
+  v.literal("pending"),
+  v.literal("confirmed"),
+  v.literal("declined"),
+  v.literal("completed"),
+);
+
+/** Confirm, decline with a reason, or close out a pickup. Timestamps ride along. */
 export const setRequestStatus = mutation({
   args: {
     bookingId: v.id("bookings"),
-    status: v.union(v.literal("pending"), v.literal("confirmed"), v.literal("declined")),
+    status: requestStatus,
+    reason: v.optional(v.string()),
   },
-  handler: async (ctx, { bookingId, status }) => {
-    await bookingShop(ctx, bookingId);
-    await ctx.db.patch(bookingId, { status });
+  handler: async (ctx, { bookingId, status, reason }) => {
+    const { booking } = await bookingShop(ctx, bookingId);
+    const current = booking.status ?? "pending";
+    if (current === "cancelled" && status !== "pending") {
+      throw new Error("The buyer cancelled this request");
+    }
+
+    const now = Date.now();
+    // Confirming takes the goods off the shelf; sending the request back puts them back.
+    if (status === "confirmed" && current === "pending") {
+      await adjustStock(ctx, booking.shopId, booking.itemName, -booking.qty);
+    }
+    if ((status === "declined" || status === "pending") && current === "confirmed") {
+      await adjustStock(ctx, booking.shopId, booking.itemName, booking.qty);
+    }
+    await ctx.db.patch(bookingId, {
+      status,
+      ...(status === "confirmed" ? { confirmedAt: now, declineReason: undefined } : {}),
+      ...(status === "declined"
+        ? { declineReason: reason?.trim().slice(0, 200) || undefined }
+        : {}),
+      ...(status === "completed"
+        ? { completedAt: now, confirmedAt: booking.confirmedAt ?? now }
+        : {}),
+    });
+    return true;
+  },
+});
+
+/**
+ * Send a price without committing to it: the request stays pending until the
+ * buyer accepts, which locks the amount on their side.
+ */
+export const quote = mutation({
+  args: {
+    bookingId: v.id("bookings"),
+    amount: v.number(),
+    note: v.optional(v.string()),
+  },
+  handler: async (ctx, { bookingId, amount, note }) => {
+    const { booking } = await bookingShop(ctx, bookingId);
+    if ((booking.status ?? "pending") !== "pending") {
+      throw new Error("Quotes only go out on pending requests");
+    }
+    const price = Math.round(amount);
+    if (!Number.isFinite(price) || price <= 0) throw new Error("Enter a price above zero");
+
+    await ctx.db.patch(bookingId, {
+      quoteAmount: price,
+      quoteNote: note?.trim().slice(0, 200) || undefined,
+      quoteAt: Date.now(),
+    });
     return true;
   },
 });
@@ -351,44 +429,82 @@ export const attachPhoto = mutation({
 });
 
 /** Add or reprice an item from the dashboard; the WhatsApp agent writes the same table. */
+/** `stock <= 0` is sold out, whatever the availability flag says. */
+const stockAllowsSale = (stock: number | undefined) => stock === undefined || stock > 0;
+
 export const upsertCatalogItem = mutation({
   args: {
     shopId: v.id("shops"),
     name: v.string(),
     price: v.number(),
     unit: v.optional(v.string()),
+    category: v.optional(v.string()),
+    description: v.optional(v.string()),
+    stock: v.optional(v.number()),
   },
-  handler: async (ctx, { shopId, name, price, unit }) => {
-    await ownedShop(ctx, shopId);
-    const clean = name.trim().slice(0, 80);
+  handler: async (ctx, args) => {
+    await ownedShop(ctx, args.shopId);
+    const clean = args.name.trim().slice(0, 80);
     if (!clean) throw new Error("Give the item a name");
-    if (!Number.isFinite(price) || price < 0) throw new Error("Price must be zero or more");
-    const trimmedUnit = unit?.trim() || undefined;
+    if (!Number.isFinite(args.price) || args.price < 0) throw new Error("Price must be zero or more");
+
+    // An omitted stock means "leave tracking alone", not "untracked": the inline
+    // price edit must not restock an item the seller marked sold out.
+    const tracksStock = args.stock !== undefined && Number.isFinite(args.stock);
+    const stock = tracksStock ? Math.max(0, Math.round(args.stock as number)) : undefined;
+    const patch = {
+      price: Math.round(args.price),
+      unit: args.unit?.trim() || undefined,
+      source: "manual" as const,
+      updatedAt: Date.now(),
+      ...(tracksStock ? { stock, available: stockAllowsSale(stock) } : {}),
+    };
+
     const match = await ctx.db
       .query("catalogItems")
-      .withIndex("by_shop_name", (q) => q.eq("shopId", shopId).eq("name", clean))
+      .withIndex("by_shop_name", (q) => q.eq("shopId", args.shopId).eq("name", clean))
       .first();
     if (match) {
       await ctx.db.patch(match._id, {
-        price,
-        unit: trimmedUnit,
-        available: true,
-        source: "manual",
-        updatedAt: Date.now(),
+        ...patch,
+        category: args.category?.trim().slice(0, 40) || match.category,
+        description: args.description?.trim().slice(0, 240) || match.description,
       });
       return match._id;
     }
     return ctx.db.insert("catalogItems", {
-      shopId,
+      shopId: args.shopId,
       name: clean,
-      price,
       currency: "NGN",
-      unit: trimmedUnit,
       tags: [],
-      available: true,
-      source: "manual",
+      category: args.category?.trim().slice(0, 40) || undefined,
+      description: args.description?.trim().slice(0, 240) || undefined,
+      stock,
+      available: stockAllowsSale(stock),
+      ...patch,
+    });
+  },
+});
+
+/** Stock stepper in the dashboard. `null` turns tracking off again. */
+export const setCatalogStock = mutation({
+  args: {
+    shopId: v.id("shops"),
+    itemId: v.id("catalogItems"),
+    stock: v.union(v.number(), v.null()),
+  },
+  handler: async (ctx, { shopId, itemId, stock }) => {
+    await ownedShop(ctx, shopId);
+    const item = await ctx.db.get(itemId);
+    if (!item || item.shopId !== shopId) throw new Error("Item not found");
+    const next =
+      stock === null || !Number.isFinite(stock) ? undefined : Math.max(0, Math.round(stock));
+    await ctx.db.patch(itemId, {
+      stock: next,
+      available: stockAllowsSale(next),
       updatedAt: Date.now(),
     });
+    return true;
   },
 });
 

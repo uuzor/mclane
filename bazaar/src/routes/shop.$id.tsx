@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, Bookmark, CalendarCheck, Clock3, MapPin, MessageCircle, Navigation, Star, X } from "lucide-react";
+import { ArrowLeft, Bookmark, CalendarCheck, Clock3, MapPin, MessageCircle, Minus, Navigation, Package, Plus, Search, Star, X } from "lucide-react";
 import {
   activeDeals, categoryById, dealEndsAt, formatCountdown, formatMoney, itemsFor, kindById,
 } from "@/data/catalog";
@@ -10,13 +10,25 @@ import { useNow, useStartDirections } from "@/lib/hooks";
 import { rehydrateStores, useAllShops, useBookings, useNav, useSaved } from "@/lib/stores";
 import { cn } from "@/lib/cn";
 import { useShopCatalog } from "@/lib/convex/hooks";
+import { useShopReviews } from "@/lib/convex";
+import { relativeTime } from "@/lib/seller/format";
 import { iconFor } from "@/components/map-icons";
 
 export const Route = createFileRoute("/shop/$id")({ component: ShopPage });
 
 type Tab = "catalog" | "deals" | "about";
 
-type LiveItem = { name: string; price: number; unit: string | null; available: boolean };
+type LiveItem = {
+  id: string;
+  name: string;
+  price: number;
+  unit: string | null;
+  category: string | null;
+  description: string | null;
+  stock: number | null;
+  available: boolean;
+  imageUrl: string | null;
+};
 
 function ShopPage() {
   const { id } = Route.useParams();
@@ -30,8 +42,10 @@ function ShopPage() {
   const addBooking = useBookings((s) => s.add);
   const directions = useStartDirections();
   const [tab, setTab] = useState<Tab>("catalog");
-  const liveItems: LiveItem[] = useShopCatalog(id) ?? [];
-  const [request, setRequest] = useState<{ name: string; quote: boolean } | null>(null);
+  const liveItems: LiveItem[] = useShopCatalog(id)?.items ?? [];
+  const [request, setRequest] = useState<{ name: string; quote: boolean; qty: number } | null>(null);
+  const [search, setSearch] = useState("");
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
 
   useEffect(() => rehydrateStores(), []);
 
@@ -56,15 +70,28 @@ function ShopPage() {
   const dist = origin ? distanceKm(origin, shop) : undefined;
   const top = deals.sort((a, b) => b.pct - a.pct)[0];
 
-  function reserve(name: string, quote: boolean) {
-    setRequest({ name, quote });
+  function reserve(name: string, quote: boolean, qty = 1) {
+    setRequest({ name, quote, qty });
   }
+
+  const needle = search.trim().toLowerCase();
+  const matched = needle
+    ? liveItems.filter((item) =>
+        [item.name, item.category, item.description].some((value) =>
+          value?.toLowerCase().includes(needle),
+        ),
+      )
+    : liveItems;
+  const fallback = "More from this shop";
+  const groups = [...new Set(matched.map((item) => item.category ?? fallback))]
+    .sort((a, b) => Number(a === fallback) - Number(b === fallback))
+    .map((category) => [category, matched.filter((item) => (item.category ?? fallback) === category)] as const);
 
   return (
     <div className="min-h-dvh bg-bg pb-32">
       <div className="relative mx-auto max-w-2xl">
         <div className="relative h-60 sm:h-72">
-          <img src={cat.image} alt="" className="size-full object-cover" />
+          <img src={shop.photoUrl || cat.image} alt="" className="size-full object-cover" />
           <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/30 to-bg/50" />
           <div className="absolute inset-x-0 top-0 flex items-center justify-between p-3 pt-[max(12px,env(safe-area-inset-top))]">
             <button type="button" onClick={() => navigate({ to: "/" })} aria-label="Back to map" className="glass grid size-11 place-items-center rounded-full"><ArrowLeft className="size-5" /></button>
@@ -83,7 +110,11 @@ function ShopPage() {
           </div>
           <h1 className="mt-3 text-[28px] font-extrabold leading-tight tracking-tight">{shop.name}</h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
-            <span className="inline-flex items-center gap-1"><Star className="size-4 fill-orange text-orange" />{shop.rating.toFixed(1)} ({shop.reviews})</span>
+            {shop.reviews > 0 ? (
+              <span className="inline-flex items-center gap-1"><Star className="size-4 fill-orange text-orange" />{shop.rating.toFixed(1)} ({shop.reviews})</span>
+            ) : (
+              <span className="rounded-full border border-line px-2.5 py-0.5 text-xs font-semibold text-teal">New on Bazaar</span>
+            )}
             <span className="inline-flex items-center gap-1"><MapPin className="size-4" />{shop.neighborhood}{dist !== undefined ? ` · ${formatDistance(dist)}` : ""}</span>
             {open !== null && (
               <span className={cn("inline-flex items-center gap-1", open ? "text-green" : "text-faint")}>
@@ -111,39 +142,118 @@ function ShopPage() {
           </div>
 
           {tab === "catalog" && (
-            <ul className="mt-4 space-y-2.5">
+            <div className="mt-4 space-y-5">
               {liveItems.length > 0 && (
-                <li className="rounded-[20px] border border-brand/30 bg-brand/5 p-4">
-                  <p className="text-[11px] font-bold uppercase tracking-wide text-brand">Prices updated by the shop on WhatsApp</p>
-                  <ul className="mt-2 space-y-1.5">
-                    {liveItems.map((item) => (
-                      <li key={item.name} className="flex items-center justify-between gap-3 text-sm">
-                        <span className={cn("min-w-0 truncate", !item.available && "text-faint line-through")}>
-                          {item.name}
-                          {item.unit ? <span className="text-muted"> · {item.unit}</span> : null}
-                        </span>
-                        <span className="flex shrink-0 items-center gap-2">
-                          <span className="font-semibold tabular-nums">{formatMoney(shop.city, item.price)}</span>
-                          {item.available ? (
-                            <button
-                              type="button"
-                              onClick={() => reserve(item.name, b2b)}
-                              className="h-8 rounded-full border border-line px-3 text-xs font-semibold"
-                            >
-                              {b2b ? "Quote" : "Reserve"}
-                            </button>
-                          ) : null}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
+                <div>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-faint" />
+                    <input
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      placeholder="Search this shop"
+                      aria-label="Search this shop"
+                      className="h-11 w-full rounded-full border border-line bg-surface pl-10 pr-4 text-sm outline-none placeholder:text-faint focus:border-brand"
+                    />
+                  </div>
+
+                  {matched.length === 0 ? (
+                    <p className="mt-6 rounded-[20px] border border-line px-4 py-8 text-center text-sm text-muted">
+                      Nothing here matches “{search}”.
+                    </p>
+                  ) : (
+                    groups.map(([category, entries]) => (
+                      <section key={category} className="mt-5">
+                        <h2 className="px-1 text-[11px] font-bold uppercase tracking-wide text-faint">{category}</h2>
+                        <ul className="mt-2 grid grid-cols-2 gap-2.5">
+                          {entries.map((item) => {
+                            const qty = quantities[item.id] ?? 1;
+                            const soldOut = !item.available || (item.stock !== null && item.stock <= 0);
+                            const capped = item.stock !== null ? Math.max(1, item.stock) : 99;
+                            const setQty = (next: number) =>
+                              setQuantities((current) => ({ ...current, [item.id]: Math.min(capped, Math.max(1, next)) }));
+                            return (
+                              <li
+                                key={item.id}
+                                className={cn(
+                                  "overflow-hidden rounded-[20px] border border-line bg-surface",
+                                  soldOut && "opacity-60",
+                                )}
+                              >
+                                <div className="relative aspect-square bg-surface-2">
+                                  {item.imageUrl ? (
+                                    <img src={item.imageUrl} alt="" className="size-full object-cover" />
+                                  ) : (
+                                    <div className="grid size-full place-items-center text-faint">
+                                      <Package className="size-7" />
+                                    </div>
+                                  )}
+                                  {soldOut ? (
+                                    <span className="absolute left-2 top-2 rounded-full bg-bg/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-muted">
+                                      Sold out
+                                    </span>
+                                  ) : item.stock !== null && item.stock <= 5 ? (
+                                    <span className="absolute left-2 top-2 rounded-full bg-orange px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                      {item.stock} left
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="p-2.5">
+                                  <p className={cn("truncate text-sm font-semibold", soldOut && "line-through")}>{item.name}</p>
+                                  {item.description ? (
+                                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted">{item.description}</p>
+                                  ) : null}
+                                  <p className="mt-1 text-sm font-bold tabular-nums">
+                                    {formatMoney(shop.city, item.price)}
+                                    {item.unit ? <span className="text-[11px] font-normal text-muted"> / {item.unit}</span> : null}
+                                  </p>
+                                  {soldOut ? (
+                                    <p className="mt-2 text-[11px] text-faint">Ask the shop when it is back</p>
+                                  ) : (
+                                    <div className="mt-2 flex items-center gap-1.5">
+                                      <div className="flex items-center rounded-full border border-line">
+                                        <button
+                                          type="button"
+                                          onClick={() => setQty(qty - 1)}
+                                          disabled={qty <= 1}
+                                          aria-label={`One fewer ${item.name}`}
+                                          className="grid size-7 place-items-center rounded-full text-muted disabled:opacity-40"
+                                        >
+                                          <Minus className="size-3.5" />
+                                        </button>
+                                        <span className="min-w-5 text-center text-xs font-semibold tabular-nums">{qty}</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => setQty(qty + 1)}
+                                          disabled={qty >= capped}
+                                          aria-label={`One more ${item.name}`}
+                                          className="grid size-7 place-items-center rounded-full text-muted disabled:opacity-40"
+                                        >
+                                          <Plus className="size-3.5" />
+                                        </button>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => reserve(item.name, b2b, qty)}
+                                        className="h-8 flex-1 rounded-full bg-fg text-xs font-bold text-bg"
+                                      >
+                                        {b2b ? "Quote" : "Reserve"}
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </section>
+                    ))
+                  )}
+                  {items.length > 0 && (
+                    <p className="px-1 pt-1 text-[11px] font-bold uppercase tracking-wide text-faint">Also in store</p>
+                  )}
+                </div>
               )}
-              {liveItems.length > 0 && items.length > 0 && (
-                <li className="px-1 pt-2 text-[11px] font-bold uppercase tracking-wide text-faint">
-                  Also in store
-                </li>
-              )}
+              <ul className="space-y-2.5">
               {items.map((it) => (
                 <li key={it.id} className="rounded-[20px] border border-line bg-surface p-4">
                   <div className="flex items-start justify-between gap-3">
@@ -170,7 +280,8 @@ function ShopPage() {
                   </div>
                 </li>
               ))}
-            </ul>
+              </ul>
+            </div>
           )}
 
           {tab === "deals" && (
@@ -197,6 +308,7 @@ function ShopPage() {
               <div className="flex flex-wrap gap-1.5">
                 {shop.tags.map((t) => <span key={t} className="rounded-full border border-line px-3 py-1 text-xs text-muted">{t}</span>)}
               </div>
+              <ReviewsBlock slug={shop.id} />
               {b2b && <p className="rounded-2xl bg-raised p-3 text-muted">{kind.blurb}. Use “Request quote” on any item to start a supplier conversation.</p>}
               {shop.phone && (
                 <a href={`https://wa.me/${shop.phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-2 rounded-full border border-line-strong px-4 font-semibold">
@@ -211,6 +323,7 @@ function ShopPage() {
       {request ? (
         <RequestSheet
           itemName={request.name}
+          defaultQty={request.qty}
           kind={request.quote ? "quote" : "reserve"}
           shopName={shop.name}
           onClose={() => setRequest(null)}
@@ -256,18 +369,20 @@ function RequestSheet({
   itemName,
   kind,
   shopName,
+  defaultQty = 1,
   onClose,
   onSubmit,
 }: {
   itemName: string;
   kind: "reserve" | "quote";
   shopName: string;
+  defaultQty?: number;
   onClose: () => void;
   onSubmit: (details: RequestDetails) => void;
 }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [qty, setQty] = useState(1);
+  const [qty, setQty] = useState(defaultQty);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -362,6 +477,48 @@ function RequestSheet({
           </p>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Published reviews for this shop. Only confirmed bookings can leave one. */
+function ReviewsBlock({ slug }: { slug: string }) {
+  const reviews = useShopReviews(slug);
+  if (!reviews || reviews.count === 0) {
+    return (
+      <div className="rounded-2xl border border-line px-3 py-3">
+        <p className="text-xs font-bold uppercase tracking-wide text-faint">Reviews</p>
+        <p className="mt-1 text-sm text-muted">
+          No reviews yet — Bazaar only shows reviews from confirmed bookings.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-2xl border border-line px-3 py-3">
+      <div className="flex items-baseline justify-between">
+        <p className="text-xs font-bold uppercase tracking-wide text-faint">Reviews</p>
+        <p className="text-sm font-semibold">
+          {reviews.average.toFixed(1)}
+          <span className="text-muted"> · {reviews.count}</span>
+        </p>
+      </div>
+      <ul className="mt-2 space-y-2.5">
+        {reviews.items.slice(0, 5).map((review) => (
+          <li key={review.id} className="border-t border-line pt-2 first:border-0 first:pt-0">
+            <p className="flex items-center gap-1 text-xs font-semibold">
+              {review.authorName}
+              <span className="ml-1 flex gap-0.5">
+                {Array.from({ length: review.rating }).map((_, index) => (
+                  <Star key={index} className="size-3 fill-orange text-orange" />
+                ))}
+              </span>
+              <span className="ml-auto font-normal text-faint">{relativeTime(review.at)}</span>
+            </p>
+            {review.text ? <p className="mt-1 text-sm text-muted">{review.text}</p> : null}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

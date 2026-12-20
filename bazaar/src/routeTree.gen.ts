@@ -19,6 +19,7 @@ import { Route as SellerCatalogRouteImport } from './routes/seller.catalog'
 import { Route as SellerCustomersRouteImport } from './routes/seller.customers'
 import { Route as SellerDealsRouteImport } from './routes/seller.deals'
 import { Route as SellerRequestsRouteImport } from './routes/seller.requests'
+import { Route as SellerReviewsRouteImport } from './routes/seller.reviews'
 import { Route as SellerSettingsRouteImport } from './routes/seller.settings'
 import { Route as ShopIdRouteImport } from './routes/shop.$id'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -73,6 +74,11 @@ const SellerRequestsRoute = SellerRequestsRouteImport.update({
   path: '/requests',
   getParentRoute: () => SellerRoute,
 } as any)
+const SellerReviewsRoute = SellerReviewsRouteImport.update({
+  id: '/reviews',
+  path: '/reviews',
+  getParentRoute: () => SellerRoute,
+} as any)
 const SellerSettingsRoute = SellerSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -99,6 +105,7 @@ export interface FileRoutesByFullPath {
   '/seller/customers': typeof SellerCustomersRoute
   '/seller/deals': typeof SellerDealsRoute
   '/seller/requests': typeof SellerRequestsRoute
+  '/seller/reviews': typeof SellerReviewsRoute
   '/seller/settings': typeof SellerSettingsRoute
   '/shop/$id': typeof ShopIdRoute
   '/seller/': typeof SellerIndexRoute
@@ -113,6 +120,7 @@ export interface FileRoutesByTo {
   '/seller/customers': typeof SellerCustomersRoute
   '/seller/deals': typeof SellerDealsRoute
   '/seller/requests': typeof SellerRequestsRoute
+  '/seller/reviews': typeof SellerReviewsRoute
   '/seller/settings': typeof SellerSettingsRoute
   '/shop/$id': typeof ShopIdRoute
   '/seller': typeof SellerIndexRoute
@@ -129,6 +137,7 @@ export interface FileRoutesById {
   '/seller/customers': typeof SellerCustomersRoute
   '/seller/deals': typeof SellerDealsRoute
   '/seller/requests': typeof SellerRequestsRoute
+  '/seller/reviews': typeof SellerReviewsRoute
   '/seller/settings': typeof SellerSettingsRoute
   '/shop/$id': typeof ShopIdRoute
   '/seller/': typeof SellerIndexRoute
@@ -146,6 +155,7 @@ export interface FileRouteTypes {
     | '/seller/customers'
     | '/seller/deals'
     | '/seller/requests'
+    | '/seller/reviews'
     | '/seller/settings'
     | '/shop/$id'
     | '/seller/'
@@ -160,6 +170,7 @@ export interface FileRouteTypes {
     | '/seller/customers'
     | '/seller/deals'
     | '/seller/requests'
+    | '/seller/reviews'
     | '/seller/settings'
     | '/shop/$id'
     | '/seller'
@@ -175,6 +186,7 @@ export interface FileRouteTypes {
     | '/seller/customers'
     | '/seller/deals'
     | '/seller/requests'
+    | '/seller/reviews'
     | '/seller/settings'
     | '/shop/$id'
     | '/seller/'
@@ -263,6 +275,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SellerRequestsRouteImport
       parentRoute: typeof SellerRoute
     }
+    '/seller/reviews': {
+      id: '/seller/reviews'
+      path: '/reviews'
+      fullPath: '/seller/reviews'
+      preLoaderRoute: typeof SellerReviewsRouteImport
+      parentRoute: typeof SellerRoute
+    }
     '/seller/settings': {
       id: '/seller/settings'
       path: '/settings'
@@ -292,6 +311,7 @@ interface SellerRouteChildren {
   SellerCustomersRoute: typeof SellerCustomersRoute
   SellerDealsRoute: typeof SellerDealsRoute
   SellerRequestsRoute: typeof SellerRequestsRoute
+  SellerReviewsRoute: typeof SellerReviewsRoute
   SellerSettingsRoute: typeof SellerSettingsRoute
   SellerIndexRoute: typeof SellerIndexRoute
 }
@@ -301,6 +321,7 @@ const SellerRouteChildren: SellerRouteChildren = {
   SellerCustomersRoute: SellerCustomersRoute,
   SellerDealsRoute: SellerDealsRoute,
   SellerRequestsRoute: SellerRequestsRoute,
+  SellerReviewsRoute: SellerReviewsRoute,
   SellerSettingsRoute: SellerSettingsRoute,
   SellerIndexRoute: SellerIndexRoute,
 }

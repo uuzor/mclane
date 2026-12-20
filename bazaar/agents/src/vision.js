@@ -9,7 +9,7 @@ const endpoint = "https://generativelanguage.googleapis.com/v1beta/models";
 const MAX_INLINE_BYTES = 18 * 1024 * 1024;
 
 const PROMPT = `You are reading a photo or short video of a small shop for a directory app.
-Return JSON: {"shopType": string, "items": [{"name": string, "price": number|null, "unit": string|null}],
+Return JSON: {"shopType": string, "items": [{"name": string, "price": number|null, "unit": string|null, "category": string|null}],
 "hoursSign": string|null, "notes": string}.
 Rules: only include items you can actually see or read. Copy prices exactly as shown, digits only
 (no currency symbol); use null when a price is not visible. Keep names short (2-4 words) and in

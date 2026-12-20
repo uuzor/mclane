@@ -63,7 +63,7 @@ async function extractItems(text) {
   if (text.trim().length < 4) return [];
   const parsed = await chatJSON(
     "You turn a shop owner's sentence into catalog items.",
-    `Message: "${text}"\nReturn {"items":[{"name":string,"price":number|null,"unit":string|null}]} using only items and prices the message states.`,
+    `Message: "${text}"\nReturn {"items":[{"name":string,"price":number|null,"unit":string|null,"category":string|null,"stock":number|null}]} using only items, prices, categories and counts the message states. Use null when the message does not say.`,
     { maxTokens: 300 },
   );
   return (parsed?.items ?? []).filter((item) => item?.name);
@@ -163,7 +163,13 @@ async function handleMedia({ input, ctx }) {
   const shop = ctx.shop;
   const items = (analysis.items ?? [])
     .filter((item) => Number.isFinite(item.price) && item.price > 0)
-    .map((item) => ({ name: item.name, price: item.price, unit: item.unit ?? undefined }));
+    .map((item) => ({
+      name: item.name,
+      price: item.price,
+      unit: item.unit ?? undefined,
+      category: item.category ?? undefined,
+      stock: Number.isFinite(item.stock) ? item.stock : undefined,
+    }));
 
   if (shop) {
     if (analysis.error) {

@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation } from "./_generated/server";
+import { recomputeShopRating } from "./reviews";
 
 /**
  * Demo activity for one shop: two weeks of customers, requests and deals so the
@@ -122,6 +123,100 @@ export const seedActivity = internalMutation({
   },
 });
 
+const reviewers = [
+  "Ngozi Okafor",
+  "Tunde Bakare",
+  "Amaka Eze",
+  "Segun Adeyemi",
+  "Fatima Bello",
+  "Chidi Nwosu",
+  "Yewande Ojo",
+  "Musa Ibrahim",
+  "Blessing Etim",
+  "Kelechi Obi",
+  "Halima Sani",
+  "Emeka Obi",
+];
+
+const reviewLines = [
+  "Good quality and the price was fair. Will come back.",
+  "They had exactly what I asked for and held it for me.",
+  "Friendly, quick to answer on WhatsApp. Pickup was easy.",
+  "Stock was as described. Slight wait but worth it.",
+  "Fair price, no haggling games. Recommended.",
+  "Ordered twice now, same quality both times.",
+  "",
+];
+
+/**
+ * Gives seeded shops review rows whose average matches the rating the catalog
+ * advertises, so the map, the shop page and the dashboard agree with the rows.
+ * Shops with no rating stay at zero and read "New on Bazaar".
+ */
+export const seedReviews = internalMutation({
+  args: { slug: v.optional(v.string()), perShop: v.optional(v.number()) },
+  handler: async (ctx, { slug, perShop }) => {
+    const shops = slug
+      ? await ctx.db
+          .query("shops")
+          .withIndex("by_slug", (q) => q.eq("slug", slug))
+          .collect()
+      : await ctx.db.query("shops").collect();
+
+    const now = Date.now();
+    const day = 86_400_000;
+    const count = Math.max(3, Math.min(20, perShop ?? 12));
+    let created = 0;
+
+    for (const shop of shops) {
+      if (!slug && shop.rating <= 0) continue;
+
+      const existing = await ctx.db
+        .query("reviews")
+        .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+        .collect();
+      if (existing.length) continue;
+
+      const target = shop.rating > 0 ? shop.rating : 4.5;
+      const wobble = [-0.4, 0.3, 0, 0.5, -0.2, 0.1, -0.6];
+
+      for (let index = 0; index < count; index += 1) {
+        const rating = Math.max(1, Math.min(5, Math.round(target + wobble[index % wobble.length])));
+        const at = now - (index + 1) * 3 * day - index * 5 * 3_600_000;
+
+        const bookingId = await ctx.db.insert("bookings", {
+          shopId: shop._id,
+          itemName: "repeat order",
+          qty: 1,
+          kind: "reserve",
+          deviceId: `demo-rev-${shop.slug}-${index}`,
+          at,
+          status: "completed",
+          customerName: reviewers[index % reviewers.length],
+          confirmedAt: at + 3_600_000,
+          completedAt: at + 2 * day,
+        });
+
+        await ctx.db.insert("reviews", {
+          shopId: shop._id,
+          bookingId,
+          deviceId: `demo-rev-${shop.slug}-${index}`,
+          authorName: reviewers[index % reviewers.length],
+          rating,
+          text: reviewLines[index % reviewLines.length] || undefined,
+          createdAt: at + 2 * day,
+          status: "published",
+        });
+        created += 1;
+      }
+
+      await recomputeShopRating(ctx, shop._id);
+    }
+
+    return created;
+  },
+});
+
 /** Removes seeded demo rows so the seed can be run again. */
 export const resetActivity = internalMutation({
   args: { slug: v.string() },
@@ -156,6 +251,66 @@ export const resetActivity = internalMutation({
 });
 
 /** Fresh dashboard claim code for a demo shop, so a new account can link it. */
+/**
+ * The dev auth database is in-memory, so a dev-server restart leaves shops
+ * pointing at a user id that no longer exists. Clearing the owner (and the code
+ * that was already used) lets the shop be claimed again with a fresh code.
+ * Internal: callable only with the deploy key, never from a browser.
+ */
+export const detachShop = internalMutation({
+  args: { slug: v.string() },
+  handler: async (ctx, { slug }) => {
+    const shop = await ctx.db
+      .query("shops")
+      .withIndex("by_slug", (q) => q.eq("slug", slug))
+      .unique();
+    if (!shop) throw new Error(`Unknown shop: ${slug}`);
+    await ctx.db.patch(shop._id, { ownerId: undefined, claimCode: undefined });
+    return true;
+  },
+});
+
+/**
+ * Give the demo shop's items a category, a stock count and a one-line blurb so
+ * the buyer page shows real groups instead of one flat list.
+ */
+export const seedCatalogDetail = internalMutation({
+  args: { slug: v.string() },
+  handler: async (ctx, { slug }) => {
+    const shop = await ctx.db
+      .query("shops")
+      .withIndex("by_slug", (q) => q.eq("slug", slug))
+      .unique();
+    if (!shop) throw new Error(`Unknown shop: ${slug}`);
+    const items = await ctx.db
+      .query("catalogItems")
+      .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+      .collect();
+
+    const detail: Record<string, { category: string; stock: number; description: string }> = {
+      ankara: { category: "Fabrics", stock: 18, description: "Wax print, 6 yards per piece" },
+      lace: { category: "Fabrics", stock: 4, description: "French lace, sold by the yard" },
+      "aso oke": { category: "Fabrics", stock: 6, description: "Handwoven, comes in sets" },
+      "head tie": { category: "Accessories", stock: 12, description: "Matching gele, any colour" },
+    };
+
+    let updated = 0;
+    for (const [index, item] of items.entries()) {
+      const match = detail[item.name.toLowerCase()];
+      await ctx.db.patch(item._id, {
+        category: match?.category,
+        stock: match?.stock ?? 10,
+        description: match?.description ?? item.description,
+        sortOrder: index,
+        available: true,
+        updatedAt: Date.now(),
+      });
+      updated += 1;
+    }
+    return updated;
+  },
+});
+
 export const mintClaimCode = internalMutation({
   args: { slug: v.string() },
   handler: async (ctx, { slug }) => {
