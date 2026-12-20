@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { category, kind } from "./schema";
+import { logModeration, shopStatus } from "./lib/moderation";
 
 /**
  * Seller-side functions. Every call carries the caller's Better Auth JWT, so the
@@ -82,6 +83,9 @@ function shopSummary(shop: Doc<"shops">) {
     rating: shop.rating,
     reviews: shop.reviews,
     source: shop.source ?? "web",
+    status: shopStatus(shop),
+    rejectionReason: shop.rejectionReason ?? "",
+    submittedAt: shop.submittedAt ?? shop._creationTime,
     createdAt: shop._creationTime,
   };
 }
@@ -250,7 +254,10 @@ export const create = mutation({
       phone: args.phone,
       ownerToken: "account",
       ownerId,
+      status: "pending",
+      submittedAt: Date.now(),
     });
+    await logModeration(ctx, { shopId: id, action: "submit", byEmail: "seller" });
     return { id, slug };
   },
 });

@@ -190,6 +190,10 @@ http.route({
       shopId = shop?._id ?? null;
     }
     if (!shopId) return Response.json({ error: "shopId or slug required" }, { status: 400, headers: CORS });
+    const shop = await ctx.runQuery(internal.agent.shopById, { shopId });
+    if (!shop || shop.status !== "approved") {
+      return Response.json({ error: "shop not found" }, { status: 404, headers: CORS });
+    }
     const items = await ctx.runQuery(api.agent.catalog, { shopId });
     return Response.json(
       {

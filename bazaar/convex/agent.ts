@@ -102,6 +102,11 @@ export const shopBySlug = internalQuery({
       .unique(),
 });
 
+export const shopById = internalQuery({
+  args: { shopId: v.id("shops") },
+  handler: async (ctx, { shopId }) => ctx.db.get(shopId),
+});
+
 export const touchChannel = internalMutation({
   args: {
     waId: v.string(),
@@ -254,6 +259,8 @@ export const createDraftShop = internalMutation({
       source: "whatsapp",
       hours: args.hours,
       claimCode: mintClaimCode(),
+      status: "pending",
+      submittedAt: Date.now(),
     });
 
     const channel = await ctx.db

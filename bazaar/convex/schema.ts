@@ -18,6 +18,19 @@ export const category = v.union(
   v.literal("electronics"),
 );
 
+/**
+ * Moderation state of a shop. `pending` is the default for anything a seller or
+ * the WhatsApp agent creates, so a shop is invisible publicly until a human
+ * approves it. Rows written before moderation existed have no `status`; they are
+ * treated as `pending` until `moderation.backfillApproved` runs.
+ */
+export const shopStatus = v.union(
+  v.literal("pending"),
+  v.literal("approved"),
+  v.literal("rejected"),
+  v.literal("suspended"),
+);
+
 export const dealSource = v.union(
   v.literal("seed"),
   v.literal("app"),
@@ -55,7 +68,15 @@ export default defineSchema({
     hours: v.optional(v.string()),
     /** Short code a WhatsApp seller types on the web dashboard to link this shop. */
     claimCode: v.optional(v.string()),
+    /** Moderation state; absent on rows written before moderation existed. */
+    status: v.optional(shopStatus),
+    submittedAt: v.optional(v.number()),
+    reviewedAt: v.optional(v.number()),
+    /** Admin email that approved or rejected the shop. */
+    reviewedBy: v.optional(v.string()),
+    rejectionReason: v.optional(v.string()),
   })
+    .index("by_status", ["status"])
     .index("by_slug", ["slug"])
     .index("by_city", ["city"])
     .index("by_owner", ["ownerToken"])
@@ -65,6 +86,22 @@ export default defineSchema({
       searchField: "name",
       filterFields: ["city", "category"],
     }),
+
+  /** One row per moderation decision, so a rejected shop can explain itself later. */
+  moderationEvents: defineTable({
+    shopId: v.id("shops"),
+    action: v.union(
+      v.literal("submit"),
+      v.literal("approve"),
+      v.literal("reject"),
+      v.literal("suspend"),
+    ),
+    byEmail: v.string(),
+    at: v.number(),
+    reason: v.optional(v.string()),
+  })
+    .index("by_shop", ["shopId"])
+    .index("by_at", ["at"]),
 
   deals: defineTable({
     shopId: v.id("shops"),
