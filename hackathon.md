@@ -13,11 +13,11 @@
 - **Auth:** Better Auth
 - **AI models:** deepseek/deepseek-v4.1-flash-1214-free (agent replies via TokenRouter), gemini-flash-latest (photo and video extraction)
 - **Started:** 2026-12-20T00:55:28Z
-- **Last updated:** 2026-12-20T18:24:23Z
+- **Last updated:** 2026-12-20T20:41:00Z
 
 ## Partner evidence
 
-- **Convex:** schema, indexes, name search, queries, mutations, a five-minute cron that expires finished deals, the `/deals` and `/agent` HTTP actions, and photo storage (`bazaar/convex/schema.ts`, `bazaar/convex/crons.ts`, `bazaar/convex/http.ts`, `bazaar/convex/files.ts`)
+- **Convex:** schema, indexes, name search, queries, mutations, a five-minute cron that expires finished deals, the `/deals` and `/agent` HTTP actions, photo storage, and an admin review queue with an audit table (`bazaar/convex/schema.ts`, `bazaar/convex/crons.ts`, `bazaar/convex/http.ts`, `bazaar/convex/files.ts`, `bazaar/convex/moderation.ts`)
 - **Composio:** WhatsApp send adapter, chosen only when the key and a connected account are set; otherwise the agent writes to the console (`bazaar/agents/src/channel.js`)
 - **Mastra:** the seller agent's runtime and the per-message workflow (`bazaar/agents/src/index.js`, `bazaar/agents/src/workflow.js`, `bazaar/agents/package.json`)
 - **AssemblyAI:** voice-note transcription for sellers who speak instead of typing (`bazaar/agents/src/audio.js`)
@@ -111,3 +111,26 @@ Deployed the app to production on Vercel at https://bazaar-mauve-delta.vercel.ap
 
 Seller sign-in on Vercel still needs `DATABASE_URL`, because the embedded PGlite is created per serverless instance; the buyer side reads Convex and works as deployed.
 
+### 2026-12-20 — shops go through review before they reach the map
+
+A shop used to appear the moment it was created, which made the map a spam surface: anyone could
+add a listing from the dashboard or over WhatsApp and buyers would see it instantly. Shops now carry
+a status (`pending | approved | rejected | suspended`) and start `pending`. Public reads gate on it:
+`shops.list`, `shops.search`, `catalog.forShop`, the `/catalog` HTTP action and the deals query all
+drop anything not approved, while `shops.bySlug` lets the owner preview their own shop and returns
+nothing to everyone else. The bot no longer says "you're live" — it says the shop is submitted, that
+a reviewer looks the same day, and that the seller can keep adding items meanwhile.
+
+Reviewers are emails in `ADMIN_EMAILS` on the Convex deployment. `/admin/shops` is the queue: a
+count of waiting shops, a detail pane with the address, hours, catalog and WhatsApp thread, and
+approve / reject / suspend. Rejecting requires a reason, and the seller sees it in a banner on their
+dashboard. Every action writes a `moderationEvents` row, listed under "Recent decisions" with the
+reviewer's email. The 25 shops that already existed were backfilled to `approved` so nothing vanished
+from the map.
+
+Verified end to end in the browser on the preview host: signed in as the demo seller, added a shop,
+saw the "in review" banner and the preview link, watched it stay out of `shops:list` and return
+`null` from `shops:bySlug` for a signed-out caller while `/catalog` answered 404, then approved it as
+an admin and saw it appear in the feed and answer 200. Typecheck, lint, 198 + 59 tests and the build
+are clean (`bazaar/convex/lib/moderation.ts`, `bazaar/convex/moderation.ts`,
+`bazaar/src/routes/admin.shops.tsx`).

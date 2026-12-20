@@ -1,6 +1,7 @@
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
+import { viewerId, visibleTo } from "./lib/moderation";
 
 const MAX_TEXT = 500;
 
@@ -93,6 +94,7 @@ export const forShop = query({
       .withIndex("by_slug", (q) => q.eq("slug", slug))
       .unique();
     if (!shop) return null;
+    if (!visibleTo(shop, await viewerId(ctx))) return null;
 
     const rows = await ctx.db
       .query("reviews")
