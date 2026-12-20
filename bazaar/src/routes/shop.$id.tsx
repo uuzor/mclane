@@ -10,6 +10,8 @@ import { useNow, useStartDirections } from "@/lib/hooks";
 import { rehydrateStores, useAllShops, useBookings, useNav, useSaved } from "@/lib/stores";
 import { cn } from "@/lib/cn";
 import { useShopCatalog } from "@/lib/convex/hooks";
+import { useShopReviews } from "@/lib/convex";
+import { relativeTime } from "@/lib/seller/format";
 import { iconFor } from "@/components/map-icons";
 
 export const Route = createFileRoute("/shop/$id")({ component: ShopPage });
@@ -83,7 +85,11 @@ function ShopPage() {
           </div>
           <h1 className="mt-3 text-[28px] font-extrabold leading-tight tracking-tight">{shop.name}</h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
-            <span className="inline-flex items-center gap-1"><Star className="size-4 fill-orange text-orange" />{shop.rating.toFixed(1)} ({shop.reviews})</span>
+            {shop.reviews > 0 ? (
+              <span className="inline-flex items-center gap-1"><Star className="size-4 fill-orange text-orange" />{shop.rating.toFixed(1)} ({shop.reviews})</span>
+            ) : (
+              <span className="rounded-full border border-line px-2.5 py-0.5 text-xs font-semibold text-teal">New on Bazaar</span>
+            )}
             <span className="inline-flex items-center gap-1"><MapPin className="size-4" />{shop.neighborhood}{dist !== undefined ? ` · ${formatDistance(dist)}` : ""}</span>
             {open !== null && (
               <span className={cn("inline-flex items-center gap-1", open ? "text-green" : "text-faint")}>
@@ -197,6 +203,7 @@ function ShopPage() {
               <div className="flex flex-wrap gap-1.5">
                 {shop.tags.map((t) => <span key={t} className="rounded-full border border-line px-3 py-1 text-xs text-muted">{t}</span>)}
               </div>
+              <ReviewsBlock slug={shop.id} />
               {b2b && <p className="rounded-2xl bg-raised p-3 text-muted">{kind.blurb}. Use “Request quote” on any item to start a supplier conversation.</p>}
               {shop.phone && (
                 <a href={`https://wa.me/${shop.phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-2 rounded-full border border-line-strong px-4 font-semibold">
@@ -362,6 +369,48 @@ function RequestSheet({
           </p>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Published reviews for this shop. Only confirmed bookings can leave one. */
+function ReviewsBlock({ slug }: { slug: string }) {
+  const reviews = useShopReviews(slug);
+  if (!reviews || reviews.count === 0) {
+    return (
+      <div className="rounded-2xl border border-line px-3 py-3">
+        <p className="text-xs font-bold uppercase tracking-wide text-faint">Reviews</p>
+        <p className="mt-1 text-sm text-muted">
+          No reviews yet — Bazaar only shows reviews from confirmed bookings.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-2xl border border-line px-3 py-3">
+      <div className="flex items-baseline justify-between">
+        <p className="text-xs font-bold uppercase tracking-wide text-faint">Reviews</p>
+        <p className="text-sm font-semibold">
+          {reviews.average.toFixed(1)}
+          <span className="text-muted"> · {reviews.count}</span>
+        </p>
+      </div>
+      <ul className="mt-2 space-y-2.5">
+        {reviews.items.slice(0, 5).map((review) => (
+          <li key={review.id} className="border-t border-line pt-2 first:border-0 first:pt-0">
+            <p className="flex items-center gap-1 text-xs font-semibold">
+              {review.authorName}
+              <span className="ml-1 flex gap-0.5">
+                {Array.from({ length: review.rating }).map((_, index) => (
+                  <Star key={index} className="size-3 fill-orange text-orange" />
+                ))}
+              </span>
+              <span className="ml-auto font-normal text-faint">{relativeTime(review.at)}</span>
+            </p>
+            {review.text ? <p className="mt-1 text-sm text-muted">{review.text}</p> : null}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

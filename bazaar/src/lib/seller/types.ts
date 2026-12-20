@@ -14,4 +14,5 @@ export type SellerRequest = SellerShop["requests"][number];
 
 export type SellerOverview = FunctionReturnType<typeof api.sellerInsights.overview>;
 export type SellerFeedEvent = SellerOverview["feed"][number];
+export type SellerReview = FunctionReturnType<typeof api.reviews.forSeller>[number];
 export type SellerCustomer = FunctionReturnType<typeof api.sellerInsights.customers>[number];

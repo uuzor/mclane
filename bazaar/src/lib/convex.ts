@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ConvexClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
 import { seedShops, type Shop } from "@/data/catalog";
@@ -102,11 +102,46 @@ const removeBooking = makeFunctionReference<
   { id: string; deviceId: string },
   boolean
 >("bookings:remove");
+const cancelBookingRef = makeFunctionReference<
+  "mutation",
+  { id: string; deviceId: string },
+  boolean
+>("bookings:cancel");
+const acceptQuoteRef = makeFunctionReference<
+  "mutation",
+  { id: string; deviceId: string },
+  boolean
+>("bookings:acceptQuote");
+const claimDeviceRef = makeFunctionReference<"mutation", { deviceId: string }, number>(
+  "bookings:claimDevice",
+);
 const listBookings = makeFunctionReference<
   "query",
   { deviceId: string },
   BookingRow[]
 >("bookings:list");
+const addReviewRef = makeFunctionReference<
+  "mutation",
+  {
+    bookingId: string;
+    deviceId: string;
+    authorName?: string;
+    rating: number;
+    text?: string;
+  },
+  string
+>("reviews:add");
+const removeReviewRef = makeFunctionReference<
+  "mutation",
+  { reviewId: string; deviceId: string },
+  boolean
+>("reviews:remove");
+const myReviewsRef = makeFunctionReference<"query", { deviceId: string }, MyReview[]>(
+  "reviews:mine",
+);
+const shopReviewsRef = makeFunctionReference<"query", { slug: string }, ShopReviews | null>(
+  "reviews:forShop",
+);
 
 function seedPayload(): SeedShop[] {
   return seedShops.map((shop) => ({
@@ -208,19 +243,69 @@ export function syncSave(shopId: string, saved: boolean) {
 
 export type BookingDetails = { customerName?: string; contact?: string; note?: string };
 
-export type BookingStatus = "pending" | "confirmed" | "declined";
+export type BookingStatus =
+  | "pending"
+  | "confirmed"
+  | "declined"
+  | "completed"
+  | "cancelled"
+  | "expired";
 
 /** One of the buyer's requests, as the seller left it. */
 export type BookingRow = {
   id: string;
+  shopId: string;
+  shopName: string;
+  itemName: string;
+  qty: number;
+  kind: "reserve" | "quote";
+  at: number;
   status: BookingStatus;
   reply: string | null;
   repliedAt: number | null;
+  quoteAmount: number | null;
+  quoteNote: string | null;
+  quoteAt: number | null;
+  declineReason: string | null;
+  confirmedAt: number | null;
+  completedAt: number | null;
+  cancelledAt: number | null;
 };
 
-/** Live status + seller reply for this device's requests, keyed by booking id. */
-export function useConvexBookings() {
-  const [rows, setRows] = useState<BookingRow[] | null>(null);
+/** A review this device already wrote. */
+export type MyReview = {
+  id: string;
+  bookingId: string;
+  rating: number;
+  text: string;
+  status: "published" | "hidden";
+  at: number;
+};
+
+export type ShopReviews = {
+  average: number;
+  count: number;
+  distribution: number[];
+  items: {
+    id: string;
+    authorName: string;
+    rating: number;
+    text: string;
+    at: number;
+    itemName: string;
+  }[];
+};
+
+/** Shared subscription plumbing: one Convex query, torn down on unmount. */
+function useConvexQuery<T>(
+  ref: Parameters<ConvexClient["onUpdate"]>[0],
+  args: Record<string, unknown>,
+  area: string,
+) {
+  const [rows, setRows] = useState<T | null>(null);
+  const key = JSON.stringify(args);
+  const argsRef = useRef(args);
+  argsRef.current = args;
 
   useEffect(() => {
     const convex = getClient();
@@ -228,21 +313,37 @@ export function useConvexBookings() {
 
     let active = true;
     const stop = convex.onUpdate(
-      listBookings,
-      { deviceId: deviceId() },
+      ref as never,
+      argsRef.current as never,
       (next) => {
-        if (active) setRows(next);
+        if (active) setRows(next as T);
       },
-      (error) => reportError(error, { integration: "convex", area: "booking-feed" }),
+      (error) => reportError(error, { integration: "convex", area }),
     );
 
     return () => {
       active = false;
       stop();
     };
-  }, []);
+    // `key` stands in for args: the object identity changes every render.
+  }, [key, area, ref]);
 
   return rows;
+}
+
+/** Published reviews for a shop page, live. */
+export function useShopReviews(slug: string) {
+  return useConvexQuery<ShopReviews | null>(shopReviewsRef, { slug }, "reviews");
+}
+
+/** Reviews this browser already left, so a booking shows "Reviewed". */
+export function useMyReviews() {
+  return useConvexQuery<MyReview[]>(myReviewsRef, { deviceId: deviceId() }, "my-reviews");
+}
+
+/** Live status, reply and quote for this buyer's requests. */
+export function useConvexBookings() {
+  return useConvexQuery<BookingRow[]>(listBookings, { deviceId: deviceId() }, "booking-feed");
 }
 
 export function syncBooking(
@@ -278,4 +379,44 @@ export function syncBookingRemove(remoteId: string) {
   void convex
     .mutation(removeBooking, { id: remoteId, deviceId: deviceId() })
     .catch((error) => reportError(error, { integration: "convex", area: "booking" }));
+}
+
+export function cancelBooking(remoteId: string) {
+  const convex = getClient();
+  if (!convex) return Promise.resolve(false);
+  return convex.mutation(cancelBookingRef, { id: remoteId, deviceId: deviceId() });
+}
+
+export function acceptQuote(remoteId: string) {
+  const convex = getClient();
+  if (!convex) return Promise.resolve(false);
+  return convex.mutation(acceptQuoteRef, { id: remoteId, deviceId: deviceId() });
+}
+
+/** Attach this browser's requests to the signed-in account. */
+export function claimBuyerDevice() {
+  const convex = getClient();
+  if (!convex) return;
+  void convex
+    .mutation(claimDeviceRef, { deviceId: deviceId() })
+    .catch((error) => reportError(error, { integration: "convex", area: "claim" }));
+}
+
+export function addReview(input: {
+  bookingId: string;
+  rating: number;
+  text?: string;
+  authorName?: string;
+}) {
+  const convex = getClient();
+  if (!convex) return Promise.reject(new Error("Reviews need the live backend"));
+  return convex
+    .mutation(addReviewRef, { ...input, deviceId: deviceId() })
+    .then((id) => String(id));
+}
+
+export function removeReview(reviewId: string) {
+  const convex = getClient();
+  if (!convex) return Promise.resolve(false);
+  return convex.mutation(removeReviewRef, { reviewId, deviceId: deviceId() });
 }

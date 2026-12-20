@@ -393,12 +393,16 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
   - `/seller` overview (`seller.index.tsx`): attention items, KPI tiles, 14-day requests chart
     (recharts), an activity feed with read-state (`sellerSeen` table, "Mark read" persists),
     top-requested items and shop health.
-  - `/seller/requests` — confirm, decline, reply, jump to WhatsApp; filter by status and shop.
+  - `/seller/requests` — confirm, quote a price, decline with a reason, mark picked up, reply,
+    jump to WhatsApp; tabs for pending / quotes / confirmed / completed / declined / all, plus a
+    shop filter.
   - `/seller/catalog` — inline price edits, sold-out toggle, delete, add item; the same
     `catalogItems` rows the WhatsApp bot writes.
   - `/seller/customers` — one row per contact with request counts, asked-for value and expandable
     history; derived in `convex/sellerInsights.ts` from bookings + `customerName`/`contact`.
   - `/seller/deals` — publish with discount slider and duration, live countdowns, end deal.
+  - `/seller/reviews` — rating summary, star distribution, every review with Hide/Unhide
+    (`reviews:setVisibility`); hiding drops it out of the shop's public average.
   - `/seller/settings` — per-shop details, photo upload, trading hours, copy shop link, close shop,
     add shop, and link a WhatsApp shop by claim code.
 - `convex/sellerInsights.ts` owns `overview` (KPIs, 14-day series, top items, attention, feed) and
@@ -430,8 +434,30 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
 - `migrations/0002_jwks.sql` is the JWT plugin's key table; the migration-plan test lists both
   shipped migrations.
 - Claim codes: `seller:claimByCode` refuses a shop whose `ownerId` belongs to another account. A
-  shop seeded over WhatsApp before the account existed can carry a stale `ownerId`; clear it once
-  (`npx convex run` on a throwaway internal mutation, or a data edit) before linking.
+  shop seeded over WhatsApp before the account existed can carry a stale `ownerId`. The dev auth
+  database is **in-memory PGLite**, so every dev-server restart deletes users and orphans their
+  shops; `npx convex run demo:detachShop '{"slug":"..."}'` clears the stale owner, then
+  `demo:mintClaimCode` prints a code to link the shop to the new account.
+
+## Bookings, quotes and reviews (phases 2–3)
+
+- One `bookings` table drives both sides. Statuses: `pending` → `confirmed` | `declined` |
+  `cancelled`, `confirmed` → `completed`, and `pending` → `expired`. `convex/bookings.ts` owns the
+  buyer mutations (`add`, `cancel`, `acceptQuote`, `claimDevice`) and `convex/seller.ts` the seller
+  ones (`setRequestStatus`, `quote`, `reply`).
+- A quote is a price on a pending request: `seller:quote` writes `quoteAmount`/`quoteNote` and
+  leaves the status pending; `bookings:acceptQuote` flips it to confirmed and stamps
+  `confirmedAt`. Only a confirmed booking can be completed, and only completed/confirmed bookings
+  can be reviewed.
+- `convex/reviews.ts` enforces verified purchases: one review per booking, the booking must belong
+  to the caller's device (or account) and be confirmed/completed. `recomputeShopRating` rewrites
+  `shops.rating`/`shops.reviews` from published rows, so the map card and shop page agree.
+- Shops with no reviews show "New on Bazaar" instead of a 0.0 star rating (`shop-card.tsx`,
+  `shop.$id.tsx`); the shop page's About tab lists the latest published reviews.
+- `/bookings` is the buyer's ledger: status chip, quote block with Accept/Decline, seller reply,
+  decline reason, Cancel while pending, Leave a review once picked up, and Remove afterwards.
+- `src/lib/convex.ts` is still the single buyer client: `useConvexBookings`, `useMyReviews`,
+  `useShopReviews`, and the mutation helpers `cancelBooking`, `acceptQuote`, `addReview`.
 - New shops get the chosen city's centre with a small jitter (`createSellerShop`), so they appear on
   the map without a pin-drop step.
 

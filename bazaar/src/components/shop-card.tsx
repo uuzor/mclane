@@ -29,10 +29,16 @@ export function ShopCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <h3 className="truncate text-[15px] font-semibold">{shop.name}</h3>
-            <span className="inline-flex shrink-0 items-center gap-1 text-[13px] tabular-nums text-muted">
-              <Star className="size-3.5 fill-orange text-orange" />
-              {shop.rating.toFixed(1)}
-            </span>
+            {shop.reviews > 0 ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-[13px] tabular-nums text-muted">
+                <Star className="size-3.5 fill-orange text-orange" />
+                {shop.rating.toFixed(1)}
+              </span>
+            ) : (
+              <span className="shrink-0 rounded-full border border-line px-2 py-0.5 text-[11px] font-semibold text-teal">
+                New
+              </span>
+            )}
           </div>
           <p className="truncate text-[13px] text-muted">
             {kind.label.replace(/s$/, "")} · {cat.label}

@@ -7,6 +7,7 @@ import {
   LogIn,
   Map as MapIcon,
   Package,
+  Star,
   Store,
   Users,
 } from "lucide-react";
@@ -27,6 +28,7 @@ const nav = [
   { to: "/seller", label: "Overview", icon: LayoutDashboard },
   { to: "/seller/requests", label: "Requests", icon: Inbox },
   { to: "/seller/catalog", label: "Catalog", icon: Package },
+  { to: "/seller/reviews", label: "Reviews", icon: Star },
   { to: "/seller/customers", label: "Customers", icon: Users },
   { to: "/seller/deals", label: "Deals", icon: BadgePercent },
   { to: "/seller/settings", label: "Settings", icon: Store },

@@ -15,6 +15,7 @@ import type * as deals from "../deals.js";
 import type * as demo from "../demo.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
+import type * as reviews from "../reviews.js";
 import type * as saves from "../saves.js";
 import type * as seller from "../seller.js";
 import type * as sellerInsights from "../sellerInsights.js";
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   demo: typeof demo;
   files: typeof files;
   http: typeof http;
+  reviews: typeof reviews;
   saves: typeof saves;
   seller: typeof seller;
   sellerInsights: typeof sellerInsights;

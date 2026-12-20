@@ -158,6 +158,13 @@ export const mine = query({
             reply: booking.reply ?? "",
             at: booking.at,
             repliedAt: booking.repliedAt ?? null,
+            quoteAmount: booking.quoteAmount ?? null,
+            quoteNote: booking.quoteNote ?? "",
+            quoteAt: booking.quoteAt ?? null,
+            declineReason: booking.declineReason ?? "",
+            confirmedAt: booking.confirmedAt ?? null,
+            completedAt: booking.completedAt ?? null,
+            cancelledAt: booking.cancelledAt ?? null,
           })),
         };
       }),
@@ -292,14 +299,65 @@ export const expireDeal = mutation({
   },
 });
 
+const requestStatus = v.union(
+  v.literal("pending"),
+  v.literal("confirmed"),
+  v.literal("declined"),
+  v.literal("completed"),
+);
+
+/** Confirm, decline with a reason, or close out a pickup. Timestamps ride along. */
 export const setRequestStatus = mutation({
   args: {
     bookingId: v.id("bookings"),
-    status: v.union(v.literal("pending"), v.literal("confirmed"), v.literal("declined")),
+    status: requestStatus,
+    reason: v.optional(v.string()),
   },
-  handler: async (ctx, { bookingId, status }) => {
-    await bookingShop(ctx, bookingId);
-    await ctx.db.patch(bookingId, { status });
+  handler: async (ctx, { bookingId, status, reason }) => {
+    const { booking } = await bookingShop(ctx, bookingId);
+    const current = booking.status ?? "pending";
+    if (current === "cancelled" && status !== "pending") {
+      throw new Error("The buyer cancelled this request");
+    }
+
+    const now = Date.now();
+    await ctx.db.patch(bookingId, {
+      status,
+      ...(status === "confirmed" ? { confirmedAt: now, declineReason: undefined } : {}),
+      ...(status === "declined"
+        ? { declineReason: reason?.trim().slice(0, 200) || undefined }
+        : {}),
+      ...(status === "completed"
+        ? { completedAt: now, confirmedAt: booking.confirmedAt ?? now }
+        : {}),
+    });
+    return true;
+  },
+});
+
+/**
+ * Send a price without committing to it: the request stays pending until the
+ * buyer accepts, which locks the amount on their side.
+ */
+export const quote = mutation({
+  args: {
+    bookingId: v.id("bookings"),
+    amount: v.number(),
+    note: v.optional(v.string()),
+  },
+  handler: async (ctx, { bookingId, amount, note }) => {
+    const { booking } = await bookingShop(ctx, bookingId);
+    if ((booking.status ?? "pending") !== "pending") {
+      throw new Error("Quotes only go out on pending requests");
+    }
+    const price = Math.round(amount);
+    if (!Number.isFinite(price) || price <= 0) throw new Error("Enter a price above zero");
+
+    await ctx.db.patch(bookingId, {
+      quoteAmount: price,
+      quoteNote: note?.trim().slice(0, 200) || undefined,
+      quoteAt: Date.now(),
+    });
     return true;
   },
 });

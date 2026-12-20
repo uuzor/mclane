@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Check, Inbox, MessageCircle, Send, X } from "lucide-react";
+import { Check, Inbox, MessageCircle, PackageCheck, Send, Tag, X } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState, PageHeading, Stat } from "@/components/seller/ui";
 import { cn } from "@/lib/cn";
@@ -16,14 +16,16 @@ export const Route = createFileRoute("/seller/requests")({
   component: RequestsPage,
 });
 
-type Status = "all" | "pending" | "confirmed" | "declined";
+type Tab = "pending" | "quotes" | "confirmed" | "completed" | "declined" | "all";
+
+const tabs: Tab[] = ["pending", "quotes", "confirmed", "completed", "declined", "all"];
 
 const field =
   "h-11 w-full rounded-xl border border-line bg-surface px-3.5 text-sm outline-none placeholder:text-faint focus:border-brand";
 
 function RequestsPage() {
   const { shops } = useSeller();
-  const [status, setStatus] = useState<Status>("pending");
+  const [tab, setTab] = useState<Tab>("pending");
   const [shopFilter, setShopFilter] = useState("all");
 
   const all = useMemo(
@@ -34,24 +36,30 @@ function RequestsPage() {
     [shops],
   );
 
-  const counts = {
-    all: all.length,
+  const counts: Record<Tab, number> = {
     pending: all.filter(({ request }) => request.status === "pending").length,
+    quotes: all.filter(
+      ({ request }) => request.status === "pending" && request.quoteAmount !== null,
+    ).length,
     confirmed: all.filter(({ request }) => request.status === "confirmed").length,
+    completed: all.filter(({ request }) => request.status === "completed").length,
     declined: all.filter(({ request }) => request.status === "declined").length,
+    all: all.length,
   };
 
-  const visible = all.filter(
-    ({ request, shop }) =>
-      (status === "all" || request.status === status) &&
-      (shopFilter === "all" || shop.id === shopFilter),
-  );
+  const visible = all.filter(({ request, shop }) => {
+    const matchesShop = shopFilter === "all" || shop.id === shopFilter;
+    if (!matchesShop) return false;
+    if (tab === "all") return true;
+    if (tab === "quotes") return request.status === "pending" && request.quoteAmount !== null;
+    return request.status === tab;
+  });
 
   return (
     <div className="space-y-5">
       <PageHeading
         title="Requests"
-        subtitle="Reservations and quote requests from your shop page. Confirm, decline or reply."
+        subtitle="Reservations and quote requests from your shop page. Confirm, quote, or decline."
         actions={
           shops.length > 1 ? (
             <select
@@ -80,18 +88,18 @@ function RequestsPage() {
           icon={Inbox}
         />
         <Stat label="Confirmed" value={counts.confirmed} tone="green" hint="ready for pickup" />
-        <Stat label="Declined" value={counts.declined} hint="told the customer no" />
+        <Stat label="Picked up" value={counts.completed} hint="closed, reviewable" />
       </div>
 
       <div className="flex flex-wrap gap-1.5">
-        {(["pending", "confirmed", "declined", "all"] as Status[]).map((entry) => (
+        {tabs.map((entry) => (
           <button
             key={entry}
             type="button"
-            onClick={() => setStatus(entry)}
+            onClick={() => setTab(entry)}
             className={cn(
               "h-9 rounded-full border px-3.5 text-xs font-semibold capitalize",
-              status === entry ? "border-transparent bg-fg text-bg" : "border-line text-muted",
+              tab === entry ? "border-transparent bg-fg text-bg" : "border-line text-muted",
             )}
           >
             {entry} · {counts[entry]}
@@ -116,11 +124,13 @@ function RequestsPage() {
       ) : visible.length === 0 ? (
         <EmptyState
           icon={Inbox}
-          title={status === "pending" ? "Nothing waiting" : `No ${status} requests`}
+          title={tab === "pending" ? "Nothing waiting" : `No ${tab} requests`}
           body={
-            status === "pending"
-              ? "Every request has an answer. New ones will show up here and in your notifications."
-              : "Try another filter, or wait for the next customer."
+            tab === "pending"
+              ? "Every request has an answer. New ones show up here and in your notifications."
+              : tab === "quotes"
+                ? "Send a price from any pending request and it lands here until the buyer accepts."
+                : "Try another filter, or wait for the next customer."
           }
         />
       ) : (
@@ -134,11 +144,18 @@ function RequestsPage() {
   );
 }
 
+type SellerStatus = "confirmed" | "declined" | "completed";
+
 function RequestCard({ request, shop }: { request: SellerRequest; shop: SellerShop }) {
-  const { setRequestStatus, replyToRequest } = useSellerMutations();
+  const { setRequestStatus, replyToRequest, quote } = useSellerMutations();
   const [busy, setBusy] = useState(false);
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState(request.reply);
+  const [quoting, setQuoting] = useState(false);
+  const [amount, setAmount] = useState(request.quoteAmount ? String(request.quoteAmount) : "");
+  const [quoteNote, setQuoteNote] = useState(request.quoteNote);
+  const [declining, setDeclining] = useState(false);
+  const [reason, setReason] = useState(request.declineReason);
 
   const item = shop.catalog.find(
     (entry) => entry.name.toLowerCase() === request.itemName.toLowerCase(),
@@ -146,12 +163,21 @@ function RequestCard({ request, shop }: { request: SellerRequest; shop: SellerSh
   const value = item ? item.price * Math.max(1, request.qty) : 0;
   const wa = waLink(request.contact);
   const who = request.customerName || request.contact || "Walk-in customer";
+  const open = request.status === "pending";
+  const live = request.status !== "cancelled";
 
-  async function setStatus(next: "confirmed" | "declined") {
+  async function setStatus(next: SellerStatus, why?: string) {
     setBusy(true);
     try {
-      await setRequestStatus({ bookingId: request.id, status: next });
-      toast.success(next === "confirmed" ? "Confirmed" : "Declined");
+      await setRequestStatus({ bookingId: request.id, status: next, reason: why });
+      toast.success(
+        next === "confirmed"
+          ? "Confirmed — the buyer sees it now"
+          : next === "declined"
+            ? "Declined"
+            : "Marked picked up",
+      );
+      setDeclining(false);
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -169,6 +195,24 @@ function RequestCard({ request, shop }: { request: SellerRequest; shop: SellerSh
       await replyToRequest({ bookingId: request.id, reply: reply.trim() });
       toast.success("Reply sent");
       setReplying(false);
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendQuote() {
+    const price = Number(amount.replace(/[^\d.]/g, ""));
+    if (!price || price <= 0) {
+      toast.error("Enter a price");
+      return;
+    }
+    setBusy(true);
+    try {
+      await quote({ bookingId: request.id, amount: price, note: quoteNote.trim() || undefined });
+      toast.success("Quote sent — waiting for the buyer");
+      setQuoting(false);
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -197,9 +241,30 @@ function RequestCard({ request, shop }: { request: SellerRequest; shop: SellerSh
               “{request.note}”
             </p>
           ) : null}
+
+          {request.quoteAmount !== null ? (
+            <p className="mt-2 rounded-xl border border-brand/30 bg-brand/5 px-2.5 py-1.5 text-xs text-brand">
+              <span className="font-semibold">Quoted {naira(request.quoteAmount)}</span>
+              {request.quoteNote ? ` · ${request.quoteNote}` : ""} ·{" "}
+              {request.status === "pending" ? "waiting on the buyer" : request.status}
+            </p>
+          ) : null}
+
           {request.reply ? (
             <p className="mt-2 rounded-xl bg-brand/10 px-2.5 py-1.5 text-xs text-brand">
               You: {request.reply}
+            </p>
+          ) : null}
+
+          {request.declineReason ? (
+            <p className="mt-2 rounded-xl bg-line px-2.5 py-1.5 text-xs text-muted">
+              Declined: {request.declineReason}
+            </p>
+          ) : null}
+
+          {request.status === "completed" && request.completedAt ? (
+            <p className="mt-2 text-xs text-emerald-400">
+              Picked up {relativeTime(request.completedAt)} — the buyer can review now.
             </p>
           ) : null}
         </div>
@@ -210,58 +275,139 @@ function RequestCard({ request, shop }: { request: SellerRequest; shop: SellerSh
               ? "bg-brand/15 text-brand"
               : request.status === "confirmed"
                 ? "bg-emerald-500/15 text-emerald-400"
-                : "bg-white/10 text-muted",
+                : request.status === "completed"
+                  ? "bg-teal/15 text-teal"
+                  : "bg-white/10 text-muted",
           )}
         >
           {request.status}
         </span>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        {request.status !== "confirmed" ? (
+      {live ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {request.status === "pending" ? (
+            <button
+              type="button"
+              onClick={() => void setStatus("confirmed")}
+              disabled={busy}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-fg px-3.5 text-xs font-semibold text-bg disabled:opacity-60"
+            >
+              <Check className="size-3.5" /> Confirm
+            </button>
+          ) : null}
+          {request.status === "pending" || request.status === "confirmed" ? (
+            <button
+              type="button"
+              onClick={() => setQuoting((openState) => !openState)}
+              disabled={busy}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-brand/40 px-3.5 text-xs font-semibold text-brand disabled:opacity-60"
+            >
+              <Tag className="size-3.5" /> {request.quoteAmount !== null ? "Re-quote" : "Quote"}
+            </button>
+          ) : null}
+          {request.status === "confirmed" ? (
+            <button
+              type="button"
+              onClick={() => void setStatus("completed")}
+              disabled={busy}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-semibold text-teal disabled:opacity-60"
+            >
+              <PackageCheck className="size-3.5" /> Mark picked up
+            </button>
+          ) : null}
+          {open ? (
+            <button
+              type="button"
+              onClick={() => setDeclining((openState) => !openState)}
+              disabled={busy}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-semibold text-muted disabled:opacity-60"
+            >
+              <X className="size-3.5" /> Decline
+            </button>
+          ) : null}
           <button
             type="button"
-            onClick={() => void setStatus("confirmed")}
-            disabled={busy}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-fg px-3.5 text-xs font-semibold text-bg disabled:opacity-60"
+            onClick={() => setReplying((openState) => !openState)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-semibold text-muted"
           >
-            <Check className="size-3.5" /> Confirm
+            <Send className="size-3.5" /> Reply
           </button>
-        ) : null}
-        {request.status !== "declined" ? (
-          <button
-            type="button"
-            onClick={() => void setStatus("declined")}
-            disabled={busy}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-semibold text-muted disabled:opacity-60"
-          >
-            <X className="size-3.5" /> Decline
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => setReplying((open) => !open)}
-          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-semibold text-muted"
-        >
-          <Send className="size-3.5" /> {request.kind === "quote" ? "Quote back" : "Reply"}
-        </button>
-        {wa ? (
-          <a
-            href={wa}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-teal/40 px-3.5 text-xs font-semibold text-teal"
-          >
-            <MessageCircle className="size-3.5" /> WhatsApp
-          </a>
-        ) : null}
-      </div>
+          {wa ? (
+            <a
+              href={wa}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-teal/40 px-3.5 text-xs font-semibold text-teal"
+            >
+              <MessageCircle className="size-3.5" /> WhatsApp
+            </a>
+          ) : null}
+        </div>
+      ) : (
+        <p className="mt-3 text-xs text-faint">The buyer cancelled this request.</p>
+      )}
 
-      {replying ? (
+      {quoting && live ? (
+        <div className="mt-2 space-y-2">
+          <div className="flex gap-2">
+            <input
+              className={field}
+              inputMode="numeric"
+              placeholder="Price in ₦"
+              aria-label="Quote amount"
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+            />
+            <input
+              className={field}
+              placeholder="Note (optional)"
+              aria-label="Quote note"
+              value={quoteNote}
+              onChange={(event) => setQuoteNote(event.target.value)}
+            />
+            <button
+              type="button"
+              onClick={() => void sendQuote()}
+              disabled={busy}
+              className="h-11 shrink-0 rounded-xl bg-fg px-4 text-sm font-semibold text-bg disabled:opacity-60"
+            >
+              Send
+            </button>
+          </div>
+          <p className="text-[11px] text-faint">
+            The request stays pending until the buyer accepts, then it locks at this price.
+          </p>
+        </div>
+      ) : null}
+
+      {declining && live ? (
         <div className="mt-2 flex gap-2">
           <input
             className={field}
-            placeholder={request.kind === "quote" ? "Your price and terms" : "Your reply to the customer"}
+            placeholder="Why? e.g. out of stock until Tuesday"
+            aria-label="Decline reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+          <button
+            type="button"
+            onClick={() => void setStatus("declined", reason.trim() || undefined)}
+            disabled={busy}
+            className="h-11 shrink-0 rounded-xl border border-line px-4 text-sm font-semibold text-muted disabled:opacity-60"
+          >
+            Decline
+          </button>
+        </div>
+      ) : null}
+
+      {replying && live ? (
+        <div className="mt-2 flex gap-2">
+          <input
+            className={field}
+            placeholder={
+              request.kind === "quote" ? "Your price and terms" : "Your reply to the customer"
+            }
             value={reply}
             onChange={(event) => setReply(event.target.value)}
             aria-label="Reply to customer"
