@@ -3,6 +3,19 @@ import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { category, kind } from "./schema";
 
+/** The shop's own photo, else the first item photo: a shelf beats a stock illustration. */
+async function shopCoverUrl(ctx: QueryCtx, shop: Doc<"shops">) {
+  if (shop.photoId) return await ctx.storage.getUrl(shop.photoId);
+  const items = await ctx.db
+    .query("catalogItems")
+    .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+    .collect();
+  const withPhoto = items
+    .filter((item) => item.imageId)
+    .sort((a, b) => (a.sortOrder ?? 9999) - (b.sortOrder ?? 9999))[0];
+  return withPhoto?.imageId ? await ctx.storage.getUrl(withPhoto.imageId) : null;
+}
+
 const shopOut = async (ctx: QueryCtx, shop: Doc<"shops">, deals: Doc<"deals">[]) => ({
   id: shop.slug,
   name: shop.name,
@@ -20,6 +33,7 @@ const shopOut = async (ctx: QueryCtx, shop: Doc<"shops">, deals: Doc<"deals">[])
   tags: shop.tags,
   phone: shop.phone,
   photoUrl: shop.photoId ? await ctx.storage.getUrl(shop.photoId) : null,
+  coverUrl: await shopCoverUrl(ctx, shop),
   deals: deals.map((d) => ({
     id: d._id,
     title: d.title,

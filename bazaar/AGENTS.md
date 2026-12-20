@@ -461,6 +461,32 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
 - New shops get the chosen city's centre with a small jitter (`createSellerShop`), so they appear on
   the map without a pin-drop step.
 
+## Catalog detail: photos, categories, stock (phases 2–3)
+
+- `catalogItems` carries `category`, `description`, `stock` and `imageId` on top of name/price/unit.
+  `stock` is `undefined` for untracked items, `0` for sold out. `available` is the seller's switch and
+  is forced off whenever stock hits 0 (`stockAllowsSale` in `convex/lib/stock.ts`).
+- Three writers, one shape: the WhatsApp bot (`convex/agent.ts` `upsertCatalog`, HTTP `catalog.upsert`),
+  the seller dashboard (`seller:upsertCatalogItem`, `setCatalogStock`, `setCatalogAvailability`,
+  `catalog:attachImage`, `catalog:bulkPrice`, `catalog:reorder`) and the demo seed
+  (`demo:seedCatalogDetail`).
+- `convex/catalog.ts` `forShop({ slug })` is the public read for the shop page: items sorted by
+  `sortOrder`, then name, plus the distinct category list. `src/lib/convex/hooks.ts`
+  `useShopCatalog` wraps it.
+- `/catalog` on the HTTP router returns the same additive fields (`category`, `stock`, `available`) so
+  the bot's read and the web page never disagree.
+- `convex/lib/stock.ts` `adjustStock` is called from `seller:setRequestStatus` (confirm consumes,
+  decline restores) and `bookings:cancel` (restores). `bookings:add` refuses a sold-out item.
+- `shops.list` returns `photoUrl` (the shop's own photo) and `coverUrl` (that photo, else the first
+  item photo). Map cards use `coverUrl`; the shop hero uses `photoUrl` and falls back to the category
+  illustration, so a square product shot never becomes a wide banner.
+- Buyer shop page (`src/routes/shop.$id.tsx`): search box, category groups with the uncategorised
+  bucket last, photo tiles, "SOLD OUT"/"N left" badges, and a quantity stepper that caps at stock and
+  hands the count to the reservation sheet.
+- Seller catalog page (`src/routes/seller.catalog.tsx`): stat row (items, sold out, missing photo,
+  average price), category chips, inline price and stock steppers, availability toggle, per-item
+  photo upload, and an add-item form that takes name, price, unit, category and stock.
+
 ## Deployment notes
 
 - Convex: `CONVEX_DEPLOY_KEY=... npx convex deploy --yes` pushes functions and regenerates

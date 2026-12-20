@@ -10,11 +10,13 @@
 
 import type * as agent from "../agent.js";
 import type * as bookings from "../bookings.js";
+import type * as catalog from "../catalog.js";
 import type * as crons from "../crons.js";
 import type * as deals from "../deals.js";
 import type * as demo from "../demo.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
+import type * as lib_stock from "../lib/stock.js";
 import type * as reviews from "../reviews.js";
 import type * as saves from "../saves.js";
 import type * as seller from "../seller.js";
@@ -30,11 +32,13 @@ import type {
 declare const fullApi: ApiFromModules<{
   agent: typeof agent;
   bookings: typeof bookings;
+  catalog: typeof catalog;
   crons: typeof crons;
   deals: typeof deals;
   demo: typeof demo;
   files: typeof files;
   http: typeof http;
+  "lib/stock": typeof lib_stock;
   reviews: typeof reviews;
   saves: typeof saves;
   seller: typeof seller;

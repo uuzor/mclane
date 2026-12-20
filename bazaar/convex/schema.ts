@@ -217,6 +217,12 @@ export default defineSchema({
     price: v.number(),
     currency: v.string(),
     unit: v.optional(v.string()),
+    category: v.optional(v.string()),
+    description: v.optional(v.string()),
+    /** Undefined means untracked: no count to run down, no sold-out gate. */
+    stock: v.optional(v.number()),
+    imageId: v.optional(v.id("_storage")),
+    sortOrder: v.optional(v.number()),
     tags: v.array(v.string()),
     available: v.boolean(),
     source: v.union(

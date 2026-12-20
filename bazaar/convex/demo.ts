@@ -270,6 +270,47 @@ export const detachShop = internalMutation({
   },
 });
 
+/**
+ * Give the demo shop's items a category, a stock count and a one-line blurb so
+ * the buyer page shows real groups instead of one flat list.
+ */
+export const seedCatalogDetail = internalMutation({
+  args: { slug: v.string() },
+  handler: async (ctx, { slug }) => {
+    const shop = await ctx.db
+      .query("shops")
+      .withIndex("by_slug", (q) => q.eq("slug", slug))
+      .unique();
+    if (!shop) throw new Error(`Unknown shop: ${slug}`);
+    const items = await ctx.db
+      .query("catalogItems")
+      .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+      .collect();
+
+    const detail: Record<string, { category: string; stock: number; description: string }> = {
+      ankara: { category: "Fabrics", stock: 18, description: "Wax print, 6 yards per piece" },
+      lace: { category: "Fabrics", stock: 4, description: "French lace, sold by the yard" },
+      "aso oke": { category: "Fabrics", stock: 6, description: "Handwoven, comes in sets" },
+      "head tie": { category: "Accessories", stock: 12, description: "Matching gele, any colour" },
+    };
+
+    let updated = 0;
+    for (const [index, item] of items.entries()) {
+      const match = detail[item.name.toLowerCase()];
+      await ctx.db.patch(item._id, {
+        category: match?.category,
+        stock: match?.stock ?? 10,
+        description: match?.description ?? item.description,
+        sortOrder: index,
+        available: true,
+        updatedAt: Date.now(),
+      });
+      updated += 1;
+    }
+    return updated;
+  },
+});
+
 export const mintClaimCode = internalMutation({
   args: { slug: v.string() },
   handler: async (ctx, { slug }) => {

@@ -351,6 +351,7 @@ export const overview = query({
     );
     const dealsEndingSoon = liveDeals.filter((deal) => deal.endsAt - now < 2 * 60 * 60 * 1000);
     const missingPhoto = rows.filter((row) => !row.shop.photoId).length;
+    const itemsWithoutPhoto = items.filter((item) => !item.imageId).length;
 
     const attention: { id: string; label: string; detail: string; href: string; tone: string }[] = [];
     if (pending.length) {
@@ -387,6 +388,15 @@ export const overview = query({
         label: "No reviews yet",
         detail: "Reviews only come from confirmed bookings. Mark pickups complete to earn them.",
         href: "/seller/reviews",
+        tone: "teal",
+      });
+    }
+    if (itemsWithoutPhoto) {
+      attention.push({
+        id: "item-photo",
+        label: `${itemsWithoutPhoto} item${itemsWithoutPhoto === 1 ? "" : "s"} have no photo`,
+        detail: "Items with a photo get reserved more often. Add one from the catalog page.",
+        href: "/seller/catalog",
         tone: "teal",
       });
     }

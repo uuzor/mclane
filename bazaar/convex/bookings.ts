@@ -1,6 +1,7 @@
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
+import { adjustStock, isSoldOut } from "./lib/stock";
 
 /**
  * A buyer is either the browser they booked from (deviceId) or, once they sign
@@ -94,6 +95,9 @@ export const add = mutation({
     if (!shop) throw new Error(`unknown shop: ${args.shopSlug}`);
     if (!args.deviceId.trim()) throw new Error("missing device id");
 
+    const soldOut = await isSoldOut(ctx, shop._id, args.itemName);
+    if (soldOut) throw new Error(`${args.itemName} is sold out — try another item or ask for a quote`);
+
     // Public endpoint: a scripted client could otherwise fill a seller's queue.
     const since = Date.now() - 10 * 60_000;
     const recent = await ctx.db
@@ -132,6 +136,9 @@ export const cancel = mutation({
 
     const status = booking.status ?? "pending";
     if (status === "completed" || status === "cancelled") return false;
+    if (status === "confirmed") {
+      await adjustStock(ctx, booking.shopId, booking.itemName, booking.qty);
+    }
     await ctx.db.patch(id, { status: "cancelled", cancelledAt: Date.now() });
     return true;
   },

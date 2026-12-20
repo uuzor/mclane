@@ -21,7 +21,7 @@ export function ShopCard({
     >
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <div className="relative size-16 shrink-0">
-          <img src={cat.image} alt="" className="size-16 rounded-2xl object-cover" />
+          <img src={shop.coverUrl || cat.image} alt="" className="size-16 rounded-2xl object-cover" />
           <span className="absolute -bottom-1 -right-1 grid size-6 place-items-center rounded-lg border-2 border-surface text-white" style={{ background: kind.color }}>
             <Icon className="size-3.5" strokeWidth={2.4} />
           </span>
