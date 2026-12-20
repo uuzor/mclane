@@ -5,7 +5,7 @@ import "mapbox-gl/dist/mapbox-gl.css";
 import { bestDeal } from "@/data/catalog";
 import { distanceKm } from "@/lib/geo";
 import { isOpen } from "@/lib/geo";
-import { MAPBOX_TOKEN, MAP_STYLE } from "@/lib/mapbox";
+import { MAPBOX_TOKEN, resolveMapStyle } from "@/lib/mapbox";
 import { pinElement } from "./map-icons";
 import type { ShopMapProps } from "./shop-map";
 
@@ -44,65 +44,73 @@ export function ShopMapCanvas(props: ShopMapProps) {
   // init once
   useEffect(() => {
     if (!box.current || mapRef.current) return;
-    mapboxgl.accessToken = MAPBOX_TOKEN;
-    const map = new mapboxgl.Map({
-      container: box.current,
-      style: MAP_STYLE,
-      center: [city.lng, city.lat],
-      zoom: city.zoom,
-      attributionControl: false,
-      pitchWithRotate: false,
-      dragRotate: false,
-    });
-    map.addControl(new mapboxgl.AttributionControl({ compact: true }), "top-left");
-    map.on("error", (e) => {
-      if (/unauthorized|forbidden|401|403|token/i.test(e.error?.message ?? "")) {
+    const boxEl = box.current;
+    let map: mapboxgl.Map | null = null;
+    let cancelled = false;
+
+    const boot = async () => {
+      const style = await resolveMapStyle();
+      if (cancelled) return;
+      mapboxgl.accessToken = MAPBOX_TOKEN;
+      map = new mapboxgl.Map({
+        container: boxEl,
+        style,
+        center: [city.lng, city.lat],
+        zoom: city.zoom,
+        attributionControl: false,
+        pitchWithRotate: false,
+        dragRotate: false,
+      });
+      const live = map;
+      live.addControl(new mapboxgl.AttributionControl({ compact: true }), "top-left");
+      live.on("error", (e) => {
+        if (!/unauthorized|forbidden|401|403|token/i.test(e.error?.message ?? "")) return;
         setFailed(true);
-        reportError(e.error ?? new Error("map load failed"), {
-          integration: "mapbox",
-          area: "load",
+        reportError(e.error ?? new Error("map load failed"), { integration: "mapbox", area: "load" });
+      });
+      live.on("load", () => {
+        live.addSource("route", { type: "geojson", lineMetrics: true, data: EMPTY });
+        live.addLayer({
+          id: "route-casing",
+          type: "line",
+          source: "route",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "#101114", "line-width": 11, "line-opacity": 0.9 },
         });
-      }
-    });
-    map.on("load", () => {
-      map.addSource("route", { type: "geojson", lineMetrics: true, data: EMPTY });
-      map.addLayer({
-        id: "route-casing",
-        type: "line",
-        source: "route",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#101114", "line-width": 11, "line-opacity": 0.9 },
+        live.addLayer({
+          id: "route-line",
+          type: "line",
+          source: "route",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-width": 6,
+            "line-gradient": [
+              "interpolate",
+              ["linear"],
+              ["line-progress"],
+              0,
+              "#7c5cff",
+              0.55,
+              "#ff4fa3",
+              1,
+              "#ff8a3d",
+            ],
+          },
+        });
+        setReady(true);
       });
-      map.addLayer({
-        id: "route-line",
-        type: "line",
-        source: "route",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-width": 6,
-          "line-gradient": [
-            "interpolate",
-            ["linear"],
-            ["line-progress"],
-            0,
-            "#7c5cff",
-            0.55,
-            "#ff4fa3",
-            1,
-            "#ff8a3d",
-          ],
-        },
+      live.on("click", () => cb.current.onSelect(undefined));
+      live.on("moveend", () => {
+        const c = live.getCenter();
+        cb.current.onCenter({ lat: c.lat, lng: c.lng });
       });
-      setReady(true);
-    });
-    map.on("click", () => cb.current.onSelect(undefined));
-    map.on("moveend", () => {
-      const c = map.getCenter();
-      cb.current.onCenter({ lat: c.lat, lng: c.lng });
-    });
-    mapRef.current = map;
+      mapRef.current = live;
+    };
+    void boot();
+
     return () => {
-      map.remove();
+      cancelled = true;
+      map?.remove();
       mapRef.current = null;
       setReady(false);
     };

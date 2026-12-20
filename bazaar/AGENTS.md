@@ -487,6 +487,13 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
   average price), category chips, inline price and stock steppers, availability toggle, per-item
   photo upload, and an add-item form that takes name, price, unit, category and stock.
 
+## Map
+
+- `src/lib/mapbox.ts` prefers the Mapbox dark style, but probes one vector tile first: a public token
+  scoped to a URL allowlist still serves the style document and then 403s every tile, which leaves
+  the pins floating on an empty canvas. When the probe fails (or `VITE_MAPBOX_TOKEN` is empty) the map
+  uses `FALLBACK_STYLE`, a keyless Esri dark canvas with a labels overlay, so streets render anyway.
+
 ## Deployment notes
 
 - Convex: `CONVEX_DEPLOY_KEY=... npx convex deploy --yes` pushes functions and regenerates
