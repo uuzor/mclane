@@ -505,6 +505,21 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
 - The bot says a shop is *submitted for review*, not live (`agents/src/turn.js`), and the seller feed
   reads "is in review" until approval (`convex/sellerInsights.ts`).
 
+## Large screens: list plus detail
+
+- The map's desktop layout is two columns over the map: the list sheet (`BottomSheet`, 400px at
+  `lg`) and, once a shop is selected, `ShopPanel` (`src/components/shop-panel.tsx`) at
+  `left-[432px]`. The panel is photo → name/rating/status → top deal → blurb → Directions/Save →
+  catalog preview with "Open full page" to `/shop/$id`. It closes on the X or Escape.
+- `src/routes/index.tsx` keeps `selectedId` for both breakpoints but acts on it differently:
+  `lg` selects and opens the panel, smaller screens navigate to `/shop/$id` as before. Map padding
+  left goes 430 → 850 while the panel is open so pins never sit under it.
+- `/shop/$id` is a two-column page at `lg`: a sticky 368px card (photo, chips, name, rating, hours,
+  Directions/Bookings, address/hours/WhatsApp) and a `max-w-[760px]` content column with the tabs.
+  The fixed bottom action bar is `lg:hidden`; the phone layout is unchanged.
+- `/bookings` splits at `lg` into compact request rows (`BookingRow`) and the selected request's
+  detail (`BookingDetail`, sticky right). Phones keep the stacked cards.
+
 ## Map
 
 - `src/lib/mapbox.ts` prefers the Mapbox dark style, but probes one vector tile first: a public token

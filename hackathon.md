@@ -13,7 +13,7 @@
 - **Auth:** Better Auth
 - **AI models:** deepseek/deepseek-v4.1-flash-1214-free (agent replies via TokenRouter), gemini-flash-latest (photo and video extraction)
 - **Started:** 2026-12-20T00:55:28Z
-- **Last updated:** 2026-12-20T20:41:00Z
+- **Last updated:** 2026-12-20T21:35:00Z
 
 ## Partner evidence
 
@@ -134,3 +134,24 @@ saw the "in review" banner and the preview link, watched it stay out of `shops:l
 an admin and saw it appear in the feed and answer 200. Typecheck, lint, 198 + 59 tests and the build
 are clean (`bazaar/convex/lib/moderation.ts`, `bazaar/convex/moderation.ts`,
 `bazaar/src/routes/admin.shops.tsx`).
+
+### 2026-12-20 — the wide screen earns its room
+
+On a laptop the map was a 400px list with the rest of the window given to tiles, and opening a shop
+threw you onto a separate page with a single narrow column down the middle. Both are fixed. Clicking
+a shop on a large screen now opens a second slim column beside the list — cover photo, name, rating,
+open hours, the best live deal, the blurb, Directions and Save, then the first four catalog items
+with prices and an "Open full page" link for the rest. The map pans so the pin lands in the space
+that is left rather than under the panels, and Escape or the X closes it. Phones are untouched:
+tapping a shop still opens the page.
+
+That page now uses its width too: the photo, name, hours, address, WhatsApp and the action buttons
+sit in a sticky card on the left, and the search, category groups and item tiles fill a wide column
+on the right at three tiles across. `/bookings` follows the same shape, with one compact row per
+request beside the selected request's quote, reply and review actions instead of a stack of full
+cards.
+
+Checked at 1920 wide in the browser and at 390×844 through Playwright: the panel opens from a card,
+the map keeps the pin visible, "Open full page" lands on the two-column shop page, and no page
+scrolls sideways. Typecheck, lint, 197 + 66 tests and the build are clean (`bazaar/src/components/shop-panel.tsx`,
+`bazaar/src/routes/index.tsx`, `bazaar/src/routes/shop.$id.tsx`, `bazaar/src/routes/bookings.tsx`).
