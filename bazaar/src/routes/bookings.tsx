@@ -17,6 +17,7 @@ import {
 import { naira, relativeTime } from "@/lib/seller/format";
 import { cn } from "@/lib/cn";
 import { MobileNav, usePendingView } from "@/components/mobile-nav";
+import { useMedia } from "@/lib/hooks";
 
 export const Route = createFileRoute("/bookings")({ component: Bookings });
 
@@ -45,6 +46,8 @@ function Bookings() {
   const rows = useConvexBookings();
   const reviews = useMyReviews();
   const [reviewFor, setReviewFor] = useState<{ bookingId: string; shopName: string } | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const desktop = useMedia("(min-width: 1024px)");
 
   useEffect(() => {
     rehydrateStores();
@@ -60,7 +63,7 @@ function Bookings() {
 
   return (
     <div className="min-h-dvh bg-bg">
-      <div className="mx-auto max-w-2xl px-4 pb-28 pt-[max(16px,env(safe-area-inset-top))]">
+      <div className="mx-auto max-w-2xl px-4 pb-28 pt-[max(16px,env(safe-area-inset-top))] lg:max-w-5xl lg:pt-8">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -77,19 +80,57 @@ function Bookings() {
           <p className="mt-10 rounded-[20px] border border-line px-4 py-12 text-center text-sm text-muted">
             Nothing yet. Reserve an item or request a quote from any shop page.
           </p>
+        ) : desktop ? (
+          <div className="mt-6 grid grid-cols-[340px_minmax(0,1fr)] items-start gap-5">
+            <ul className="space-y-1.5">
+              {items.map((booking) => (
+                <BookingRow
+                  key={booking.id}
+                  local={booking}
+                  live={live.get(booking.remoteId ?? "")}
+                  active={(selected ?? items[0]?.id) === booking.id}
+                  onSelect={() => setSelected(booking.id)}
+                />
+              ))}
+            </ul>
+            {(() => {
+              const booking = items.find((item) => item.id === (selected ?? items[0]?.id));
+              if (!booking) return null;
+              return (
+                <div className="sticky top-6 rounded-[24px] border border-line bg-surface p-5">
+                  <BookingDetail
+                    local={booking}
+                    live={live.get(booking.remoteId ?? "")}
+                    reviewed={reviewed.has(booking.remoteId ?? "")}
+                    onReview={() =>
+                      setReviewFor({
+                        bookingId: booking.remoteId ?? "",
+                        shopName: booking.shopName,
+                      })
+                    }
+                    onForget={() => {
+                      remove(booking.id);
+                      setSelected(null);
+                    }}
+                  />
+                </div>
+              );
+            })()}
+          </div>
         ) : (
           <ul className="mt-6 space-y-2.5">
             {items.map((booking) => (
-              <BookingCard
-                key={booking.id}
-                local={booking}
-                live={live.get(booking.remoteId ?? "")}
-                reviewed={reviewed.has(booking.remoteId ?? "")}
-                onReview={() =>
-                  setReviewFor({ bookingId: booking.remoteId ?? "", shopName: booking.shopName })
-                }
-                onForget={() => remove(booking.id)}
-              />
+              <li key={booking.id} className="rounded-[20px] border border-line bg-surface p-4">
+                <BookingDetail
+                  local={booking}
+                  live={live.get(booking.remoteId ?? "")}
+                  reviewed={reviewed.has(booking.remoteId ?? "")}
+                  onReview={() =>
+                    setReviewFor({ bookingId: booking.remoteId ?? "", shopName: booking.shopName })
+                  }
+                  onForget={() => remove(booking.id)}
+                />
+              </li>
             ))}
           </ul>
         )}
@@ -118,7 +159,7 @@ function Bookings() {
 
 type LocalBooking = ReturnType<typeof useBookings.getState>["items"][number];
 
-function BookingCard({
+function BookingDetail({
   local,
   live,
   reviewed,
@@ -150,7 +191,7 @@ function BookingCard({
   }
 
   return (
-    <li className="rounded-[20px] border border-line bg-surface p-4">
+    <>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">
@@ -248,9 +289,7 @@ function BookingCard({
             <Star className="size-3.5" /> Leave a review
           </button>
         ) : null}
-        {reviewed ? (
-          <span className="text-xs font-medium text-teal">Reviewed</span>
-        ) : null}
+        {reviewed ? <span className="text-xs font-medium text-teal">Reviewed</span> : null}
         {!open ? (
           <button
             type="button"
@@ -265,6 +304,53 @@ function BookingCard({
           </button>
         ) : null}
       </div>
+    </>
+  );
+}
+
+/** One line per request in the desktop column; the detail sits beside it. */
+function BookingRow({
+  local,
+  live,
+  active,
+  onSelect,
+}: {
+  local: LocalBooking;
+  live: BookingRow | undefined;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const status: BookingStatus = live?.status ?? "pending";
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-current={active}
+        className={cn(
+          "w-full rounded-[16px] border p-3 text-left transition-colors",
+          active ? "grad-border bg-surface" : "border-line bg-surface hover:border-line-strong",
+        )}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <p className="min-w-0 truncate text-[13px] font-semibold">
+            {local.qty > 1 ? `${local.qty} × ` : ""}
+            {local.itemName}
+          </p>
+          <span
+            className={cn(
+              "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold",
+              statusChip[status],
+            )}
+          >
+            {statusLabel[status]}
+          </span>
+        </div>
+        <p className="mt-0.5 truncate text-[12px] text-muted">
+          {local.shopName}
+          {live ? ` · ${relativeTime(live.at)}` : ""}
+        </p>
+      </button>
     </li>
   );
 }
@@ -319,10 +405,7 @@ function ReviewSheet({
               className="grid size-11 place-items-center rounded-full border border-line"
             >
               <Star
-                className={cn(
-                  "size-5",
-                  value <= rating ? "fill-orange text-orange" : "text-faint",
-                )}
+                className={cn("size-5", value <= rating ? "fill-orange text-orange" : "text-faint")}
               />
             </button>
           ))}

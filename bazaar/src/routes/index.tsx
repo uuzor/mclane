@@ -19,6 +19,7 @@ import { BottomSheet } from "@/components/bottom-sheet";
 import { PostDeal } from "@/components/post-deal";
 import { AccountChip } from "@/components/account-chip";
 import { ShopCard } from "@/components/shop-card";
+import { ShopPanel } from "@/components/shop-panel";
 import { ShopMap, type RouteSummary } from "@/components/shop-map";
 import {
   MobileNav,
@@ -39,7 +40,7 @@ import {
   type KindId,
 } from "@/data/catalog";
 import { distanceKm, formatDistance, isOpen } from "@/lib/geo";
-import { getPosition, useMedia, useNow } from "@/lib/hooks";
+import { getPosition, useMedia, useNow, useStartDirections } from "@/lib/hooks";
 import { rehydrateStores, useAllShops, useBookings, useNav, useSaved } from "@/lib/stores";
 import { cn } from "@/lib/cn";
 
@@ -69,11 +70,22 @@ function Home() {
   const [mobileView, setMobileView] = useState<MobileView>("explore");
 
   const { origin, routeTo, profile, setOrigin, setProfile, endRoute } = useNav();
+  const directions = useStartDirections();
   const savedIds = useSaved((s) => s.ids);
   const toggleSaved = useSaved((s) => s.toggle);
   const bookings = useBookings((s) => s.items.length);
 
   useEffect(() => rehydrateStores(), []);
+
+  // Escape closes the desktop detail column, the way a panel usually behaves.
+  useEffect(() => {
+    if (!selectedId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedId(undefined);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedId]);
 
   useEffect(() => {
     if (!pendingView) return;
@@ -131,6 +143,8 @@ function Home() {
     ? allShops.filter((s) => s.city === cityId && activeDeals(s, now).length > 0).length
     : 0;
 
+  const selected = selectedId ? visible.find((s) => s.id === selectedId) : undefined;
+
   const pick = useCallback((id: string | undefined) => {
     setSelectedId(id);
     if (id) {
@@ -153,14 +167,14 @@ function Home() {
   const padding = useMemo(
     () =>
       desktop
-        ? { top: 80, bottom: 20, left: 430, right: 20 }
+        ? { top: 80, bottom: 20, left: selectedId ? 850 : 430, right: 20 }
         : {
             top: 150,
             bottom: routeShop ? MOBILE_NAV_HEIGHT : sheetH + MOBILE_NAV_HEIGHT,
             left: 0,
             right: 0,
           },
-    [desktop, sheetH, routeShop],
+    [desktop, sheetH, routeShop, selectedId],
   );
 
   const mapsUrl =
@@ -361,7 +375,11 @@ function Home() {
                     now={now}
                     saved={savedIds.includes(shop.id)}
                     active={shop.id === selectedId}
-                    onOpen={() => navigate({ to: "/shop/$id", params: { id: shop.id } })}
+                    onOpen={() =>
+                      desktop
+                        ? pick(shop.id)
+                        : navigate({ to: "/shop/$id", params: { id: shop.id } })
+                    }
                     onToggleSave={() => toggleSaved(shop.id)}
                   />
                 ))
@@ -369,6 +387,18 @@ function Home() {
             </div>
           </BottomSheet>
         ))}
+
+      {desktop && selected && !routeShop && (
+        <ShopPanel
+          shop={selected}
+          distanceKm={distanceKm(point, selected)}
+          now={now}
+          saved={savedIds.includes(selected.id)}
+          onToggleSave={() => toggleSaved(selected.id)}
+          onClose={() => setSelectedId(undefined)}
+          onDirections={() => directions(selected)}
+        />
+      )}
 
       {feedOpen && (
         <MobileFeed
