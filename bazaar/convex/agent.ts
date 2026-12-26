@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
 import { category, kind } from "./schema";
+import { claimOutbound, markOutboundFailed, markOutboundSent } from "./lib/outbound";
 
 /**
  * Backend for the WhatsApp seller agent. The agent service reaches these through
@@ -102,6 +103,11 @@ export const shopBySlug = internalQuery({
       .unique(),
 });
 
+export const shopById = internalQuery({
+  args: { shopId: v.id("shops") },
+  handler: async (ctx, { shopId }) => ctx.db.get(shopId),
+});
+
 export const touchChannel = internalMutation({
   args: {
     waId: v.string(),
@@ -151,6 +157,26 @@ export const recordMessage = internalMutation({
     await ctx.db.insert("waMessages", { ...args, createdAt: Date.now() });
     return { duplicate: false };
   },
+});
+
+/**
+ * Delivery queue for seller messages. The agent calls `claimOutbound`, sends each
+ * row on the shop's WhatsApp channel, then reports `outboundSent` or
+ * `outboundFailed`. Convex never needs the agent's address this way.
+ */
+export const claimOutboundMessages = internalMutation({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, { limit }) => await claimOutbound(ctx, limit ?? 10),
+});
+
+export const outboundSent = internalMutation({
+  args: { id: v.id("outboundMessages"), provider: v.string() },
+  handler: async (ctx, args) => await markOutboundSent(ctx, args),
+});
+
+export const outboundFailed = internalMutation({
+  args: { id: v.id("outboundMessages"), error: v.string() },
+  handler: async (ctx, args) => await markOutboundFailed(ctx, args),
 });
 
 export const saveSession = internalMutation({
@@ -254,6 +280,8 @@ export const createDraftShop = internalMutation({
       source: "whatsapp",
       hours: args.hours,
       claimCode: mintClaimCode(),
+      status: "pending",
+      submittedAt: Date.now(),
     });
 
     const channel = await ctx.db

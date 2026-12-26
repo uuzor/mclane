@@ -487,6 +487,39 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
   average price), category chips, inline price and stock steppers, availability toggle, per-item
   photo upload, and an add-item form that takes name, price, unit, category and stock.
 
+## Shop moderation (phase 1)
+
+- `shops.status` is `pending | approved | rejected | suspended`; new rows from `seller:create` and the
+  bot's `shop.publish` are `pending`. Rows written before moderation have no status and are treated as
+  `pending` by `shopStatus()` in `convex/lib/moderation.ts`.
+- Every public read gates on it: `shops.list`, `shops.search`, `catalog.forShop`, `deals.live` and the
+  `/catalog` HTTP action (`404` for unapproved shops). `shops.bySlug` uses `visibleTo`, so the owner
+  can preview their own shop and everyone else gets `null` — the shop page then renders Not Found.
+- Reviewers are emails in the `ADMIN_EMAILS` deployment variable (`npx convex env set ADMIN_EMAILS
+  "a@b.com,c@d.com"`); `requireAdmin` compares the Better Auth JWT email against it.
+  `convex/moderation.ts` has `queue`, `detail`, `approve`, `reject` (reason required), `suspend` and
+  `backfillApproved`; every decision writes a `moderationEvents` row.
+- `/admin/shops` is the queue UI. The seller dashboard shows a banner per status (`ReviewBanner` in
+  `src/routes/seller.index.tsx`) and the shop page shows "Preview — this shop is not public yet" for
+  the owner.
+- The bot says a shop is *submitted for review*, not live (`agents/src/turn.js`), and the seller feed
+  reads "is in review" until approval (`convex/sellerInsights.ts`).
+
+## Large screens: list plus detail
+
+- The map's desktop layout is two columns over the map: the list sheet (`BottomSheet`, 400px at
+  `lg`) and, once a shop is selected, `ShopPanel` (`src/components/shop-panel.tsx`) at
+  `left-[432px]`. The panel is photo → name/rating/status → top deal → blurb → Directions/Save →
+  catalog preview with "Open full page" to `/shop/$id`. It closes on the X or Escape.
+- `src/routes/index.tsx` keeps `selectedId` for both breakpoints but acts on it differently:
+  `lg` selects and opens the panel, smaller screens navigate to `/shop/$id` as before. Map padding
+  left goes 430 → 850 while the panel is open so pins never sit under it.
+- `/shop/$id` is a two-column page at `lg`: a sticky 368px card (photo, chips, name, rating, hours,
+  Directions/Bookings, address/hours/WhatsApp) and a `max-w-[760px]` content column with the tabs.
+  The fixed bottom action bar is `lg:hidden`; the phone layout is unchanged.
+- `/bookings` splits at `lg` into compact request rows (`BookingRow`) and the selected request's
+  detail (`BookingDetail`, sticky right). Phones keep the stacked cards.
+
 ## Map
 
 - `src/lib/mapbox.ts` prefers the Mapbox dark style, but probes one vector tile first: a public token
@@ -526,3 +559,17 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
   "game/canvas" app from the Mapbox canvas — that is a false positive: Bazaar is a map directory, so
   `"type": "x:game"` and `public/x-banner.jpg` are deliberately omitted (the OG skill: non-games omit
   it). The two remaining BRAND WARNINGs are that heuristic, not missing work.
+- Deal pricing is one module: `convex/lib/pricing.ts` (`priceFor`, `dealApplies`, `redemptionsLeft`)
+  is imported by both the booking mutation and the buyer UI (`src/lib/deals.ts` wraps it as
+  `priceItem`/`dealNote`), so a tile can never quote a price the server will not store. Live deals
+  come from `api.deals.live` via `useShopDeals(slug)`; filter with `deal.live`, not `deal.active`.
+- Bookings snapshot `unitPrice` / `listPrice` / `dealPct` at request time; seller requests and buyer
+  bookings read those instead of recomputing, so an ended deal never rewrites an old request.
+- Seller notifications go through `outboundMessages`: confirm/quote enqueues a row, the WhatsApp
+  agent (`agents/`, port 12001) drains it and calls back `outbound.sent`/`outbound.failed`. A shop
+  with no `sellerChannels` row stays queued with "Shop has no linked WhatsApp channel" — link one by
+  registering the shop over the agent API (`POST /agent {op:"shop.create"}` with `x-agent-key:
+  $BAZAAR_AGENT_KEY`) and claiming its code in `/seller/settings`. Check state with
+  `npx convex data outboundMessages --limit 3`.
+- Shops are invisible to buyers until an admin approves them in `/admin/shops`; `ADMIN_EMAILS` grants
+  the role by email, so signing up with that address is the fastest way in on a dev deployment.

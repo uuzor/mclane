@@ -1,18 +1,53 @@
 import { internalMutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { dealSource } from "./schema";
+import { viewerId, visibleTo } from "./lib/moderation";
+import { dealLive, redemptionsLeft } from "./lib/pricing";
+import type { Doc } from "./_generated/dataModel";
 
+/** The shape the shop page and the seller dashboard read. */
+export function publicDeal(deal: Doc<"deals">, now: number) {
+  return {
+    id: deal._id,
+    title: deal.title,
+    detail: deal.detail,
+    pct: deal.pct,
+    startsAt: deal.startsAt,
+    endsAt: deal.endsAt,
+    scope: deal.scope ?? ("shop" as const),
+    itemIds: deal.itemIds ?? [],
+    minQty: deal.minQty ?? 1,
+    redemptionLimit: deal.redemptionLimit ?? null,
+    redeemed: deal.redeemed ?? 0,
+    remaining: redemptionsLeft(deal),
+    active: deal.active,
+    live: dealLive(deal, now),
+    source: deal.source,
+  };
+}
+
+/**
+ * Every deal a buyer can act on, with its item scope and caps, so the price shown
+ * on an item tile is the price the server records on the request.
+ */
 export const live = query({
-  args: { shopId: v.id("shops") },
-  handler: async (ctx, { shopId }) => {
+  args: { slug: v.string() },
+  handler: async (ctx, { slug }) => {
+    const shop = await ctx.db
+      .query("shops")
+      .withIndex("by_slug", (q) => q.eq("slug", slug))
+      .unique();
+    if (!shop || !visibleTo(shop, await viewerId(ctx))) return [];
+
     const now = Date.now();
     const deals = await ctx.db
       .query("deals")
-      .withIndex("by_shop", (q) => q.eq("shopId", shopId))
+      .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
       .collect();
     return deals
-      .filter((d) => d.active && d.endsAt > now)
-      .map((d) => ({ id: d._id, title: d.title, detail: d.detail, pct: d.pct, endsAt: d.endsAt }));
+      .filter((deal) => deal.active && deal.endsAt > now)
+      .map((deal) => publicDeal(deal, now))
+      .sort((a, b) => b.pct - a.pct);
   },
 });
 
@@ -46,16 +81,26 @@ export const createFromWebhook = internalMutation({
   },
 });
 
-/** Cron target: retire anything past its end time so stale promos leave the map. */
+/** Cron target: retire anything past its end time or used up to its cap. */
 export const expire = internalMutation({
   args: {},
   handler: async (ctx) => {
     const now = Date.now();
-    const due = await ctx.db
+    const active = await ctx.db
       .query("deals")
-      .withIndex("by_active_endsAt", (q) => q.eq("active", true).lt("endsAt", now))
+      .withIndex("by_active", (q) => q.eq("active", true))
       .collect();
-    for (const deal of due) await ctx.db.patch(deal._id, { active: false });
+    const due = active.filter((deal) => {
+      if (deal.endsAt <= now) return true;
+      const limit = deal.redemptionLimit ?? null;
+      return limit !== null && (deal.redeemed ?? 0) >= limit;
+    });
+    for (const deal of due) {
+      await ctx.db.patch(deal._id, {
+        active: false,
+        endsAt: Math.min(deal.endsAt, now),
+      });
+    }
     return due.length;
   },
 });

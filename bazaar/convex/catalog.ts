@@ -1,6 +1,7 @@
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
+import { viewerId, visibleTo } from "./lib/moderation";
 
 async function requireOwner(ctx: MutationCtx | QueryCtx) {
   const identity = await ctx.auth.getUserIdentity();
@@ -55,6 +56,7 @@ export const forShop = query({
       .withIndex("by_slug", (q) => q.eq("slug", slug))
       .unique();
     if (!shop) return { items: [], categories: [], updatedAt: 0 };
+    if (!visibleTo(shop, await viewerId(ctx))) return { items: [], categories: [], updatedAt: 0 };
 
     const rows = await ctx.db
       .query("catalogItems")

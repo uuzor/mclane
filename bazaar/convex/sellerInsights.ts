@@ -172,11 +172,20 @@ function buildFeed(rows: ShopRow[], now: number): FeedEvent[] {
   const events: FeedEvent[] = [];
 
   for (const { shop, bookings, deals, catalog, reviews } of rows) {
+    const approved = (shop.status ?? "pending") === "approved";
     events.push({
       id: `shop-${shop._id}`,
       kind: "shop",
-      title: `${shop.name} is on the map`,
-      body: shop.source === "whatsapp" ? "Registered over WhatsApp" : "Added from the dashboard",
+      title: approved ? `${shop.name} is on the map` : `${shop.name} is in review`,
+      body: approved
+        ? shop.source === "whatsapp"
+          ? "Registered over WhatsApp"
+          : "Added from the dashboard"
+        : shop.status === "rejected"
+          ? shop.rejectionReason || "Rejected by a reviewer"
+          : shop.source === "whatsapp"
+            ? "Registered over WhatsApp — waiting on a reviewer"
+            : "Added from the dashboard — waiting on a reviewer",
       at: shop._creationTime,
       shopId: shop._id,
       shopName: shop.name,

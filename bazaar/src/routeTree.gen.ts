@@ -14,6 +14,7 @@ import { Route as BookingsRouteImport } from './routes/bookings'
 import { Route as ConvexJwksRouteImport } from './routes/convex-jwks'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as SellerRouteImport } from './routes/seller'
+import { Route as AdminShopsRouteImport } from './routes/admin.shops'
 import { Route as SellerIndexRouteImport } from './routes/seller.index'
 import { Route as SellerCatalogRouteImport } from './routes/seller.catalog'
 import { Route as SellerCustomersRouteImport } from './routes/seller.customers'
@@ -47,6 +48,11 @@ const LoginRoute = LoginRouteImport.update({
 const SellerRoute = SellerRouteImport.update({
   id: '/seller',
   path: '/seller',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminShopsRoute = AdminShopsRouteImport.update({
+  id: '/admin/shops',
+  path: '/admin/shops',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SellerIndexRoute = SellerIndexRouteImport.update({
@@ -101,6 +107,7 @@ export interface FileRoutesByFullPath {
   '/convex-jwks': typeof ConvexJwksRoute
   '/login': typeof LoginRoute
   '/seller': typeof SellerRouteWithChildren
+  '/admin/shops': typeof AdminShopsRoute
   '/seller/catalog': typeof SellerCatalogRoute
   '/seller/customers': typeof SellerCustomersRoute
   '/seller/deals': typeof SellerDealsRoute
@@ -116,6 +123,7 @@ export interface FileRoutesByTo {
   '/bookings': typeof BookingsRoute
   '/convex-jwks': typeof ConvexJwksRoute
   '/login': typeof LoginRoute
+  '/admin/shops': typeof AdminShopsRoute
   '/seller/catalog': typeof SellerCatalogRoute
   '/seller/customers': typeof SellerCustomersRoute
   '/seller/deals': typeof SellerDealsRoute
@@ -133,6 +141,7 @@ export interface FileRoutesById {
   '/convex-jwks': typeof ConvexJwksRoute
   '/login': typeof LoginRoute
   '/seller': typeof SellerRouteWithChildren
+  '/admin/shops': typeof AdminShopsRoute
   '/seller/catalog': typeof SellerCatalogRoute
   '/seller/customers': typeof SellerCustomersRoute
   '/seller/deals': typeof SellerDealsRoute
@@ -151,6 +160,7 @@ export interface FileRouteTypes {
     | '/convex-jwks'
     | '/login'
     | '/seller'
+    | '/admin/shops'
     | '/seller/catalog'
     | '/seller/customers'
     | '/seller/deals'
@@ -166,6 +176,7 @@ export interface FileRouteTypes {
     | '/bookings'
     | '/convex-jwks'
     | '/login'
+    | '/admin/shops'
     | '/seller/catalog'
     | '/seller/customers'
     | '/seller/deals'
@@ -182,6 +193,7 @@ export interface FileRouteTypes {
     | '/convex-jwks'
     | '/login'
     | '/seller'
+    | '/admin/shops'
     | '/seller/catalog'
     | '/seller/customers'
     | '/seller/deals'
@@ -199,6 +211,7 @@ export interface RootRouteChildren {
   ConvexJwksRoute: typeof ConvexJwksRoute
   LoginRoute: typeof LoginRoute
   SellerRoute: typeof SellerRouteWithChildren
+  AdminShopsRoute: typeof AdminShopsRoute
   ShopIdRoute: typeof ShopIdRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
@@ -238,6 +251,13 @@ declare module '@tanstack/react-router' {
       path: '/seller'
       fullPath: '/seller'
       preLoaderRoute: typeof SellerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/shops': {
+      id: '/admin/shops'
+      path: '/admin/shops'
+      fullPath: '/admin/shops'
+      preLoaderRoute: typeof AdminShopsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/seller/': {
@@ -335,6 +355,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConvexJwksRoute: ConvexJwksRoute,
   LoginRoute: LoginRoute,
   SellerRoute: SellerRouteWithChildren,
+  AdminShopsRoute: AdminShopsRoute,
   ShopIdRoute: ShopIdRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }

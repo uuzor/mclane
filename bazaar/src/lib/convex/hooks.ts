@@ -1,6 +1,8 @@
 import { useMutation, useQuery } from "convex/react";
+import { makeFunctionReference } from "convex/server";
 import { convexEnabled } from "@/lib/convex";
 import { api } from "../../../convex/_generated/api";
+import type { Shop } from "@/data/catalog";
 
 /**
  * Live reads. Each hook opens a subscription, so a write from the dashboard, the
@@ -38,6 +40,13 @@ function useConvexShopCatalog(slug: string | undefined) {
  */
 export const useShopCatalog = convexEnabled ? useConvexShopCatalog : () => undefined;
 
+function useConvexShopDeals(slug: string | undefined) {
+  return useQuery(api.deals.live, slug ? { slug } : "skip");
+}
+
+/** Live deals for a shop, with the item scope and caps the price depends on. */
+export const useShopDeals = convexEnabled ? useConvexShopDeals : () => undefined;
+
 /** Writes. Convex re-runs every affected subscription after each one. */
 export function useSellerMutations() {
   return {
@@ -65,3 +74,43 @@ export function useSellerMutations() {
     uploadUrl: useMutation(api.files.generateUploadUrl),
   };
 }
+
+/** Admin review: shops waiting on a human, plus recent decisions. */
+export function useModerationQueue() {
+  return useQuery(api.moderation.queue);
+}
+
+/** One shop with its catalog, photos and WhatsApp thread, for the reviewer. */
+export function useModerationDetail(shopId: string | undefined) {
+  return useQuery(
+    api.moderation.detail,
+    shopId ? { shopId: shopId as never } : "skip",
+  );
+}
+
+export function useIsAdmin() {
+  return useQuery(api.moderation.isAdmin);
+}
+
+export function usePendingShopCount() {
+  return useQuery(api.moderation.pendingCount);
+}
+
+export function useModerationMutations() {
+  return {
+    decide: useMutation(api.moderation.decide),
+  };
+}
+
+/** One shop by slug. Owners get their own shop back while it is still in review. */
+const shopBySlugRef = makeFunctionReference<
+  "query",
+  { slug: string },
+  (Shop & { status?: string; rejectionReason?: string | null }) | null
+>("shops:bySlug");
+
+function useConvexShopBySlug(slug: string | undefined) {
+  return useQuery(shopBySlugRef, slug ? { slug } : "skip");
+}
+
+export const useShopBySlug = convexEnabled ? useConvexShopBySlug : () => undefined;

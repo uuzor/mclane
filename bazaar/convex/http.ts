@@ -55,7 +55,8 @@ http.route({
  * POST /agent — one RPC surface for the WhatsApp seller agent service.
  * Body: { op, args }. Auth: `x-agent-key` must match BAZAAR_AGENT_KEY.
  * Ops: context | touchChannel | inbound | outbound | session.save |
- *      shop.create | catalog.upsert | catalog.setAvailability | shop.publish
+ *      shop.create | catalog.upsert | catalog.setAvailability | shop.publish |
+ *      outbound.claim | outbound.sent | outbound.failed
  */
 http.route({
   path: "/agent",
@@ -106,6 +107,26 @@ http.route({
               direction: "out",
               type: args.type ?? "text",
               body: args.body,
+            }),
+          );
+        case "outbound.claim":
+          return Response.json(
+            await ctx.runMutation(internal.agent.claimOutboundMessages, {
+              limit: args.limit ?? 10,
+            }),
+          );
+        case "outbound.sent":
+          return Response.json(
+            await ctx.runMutation(internal.agent.outboundSent, {
+              id: args.id,
+              provider: args.provider ?? "unknown",
+            }),
+          );
+        case "outbound.failed":
+          return Response.json(
+            await ctx.runMutation(internal.agent.outboundFailed, {
+              id: args.id,
+              error: args.error ?? "unknown error",
             }),
           );
         case "session.save":
@@ -190,6 +211,10 @@ http.route({
       shopId = shop?._id ?? null;
     }
     if (!shopId) return Response.json({ error: "shopId or slug required" }, { status: 400, headers: CORS });
+    const shop = await ctx.runQuery(internal.agent.shopById, { shopId });
+    if (!shop || shop.status !== "approved") {
+      return Response.json({ error: "shop not found" }, { status: 404, headers: CORS });
+    }
     const items = await ctx.runQuery(api.agent.catalog, { shopId });
     return Response.json(
       {
