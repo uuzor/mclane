@@ -9,6 +9,8 @@ import { useSeller } from "@/lib/seller/provider";
 import { useSellerMutations } from "@/lib/convex/hooks";
 import type { SellerRequest, SellerShop } from "@/lib/seller/types";
 
+type DeliveryMessage = SellerRequest["messages"][number];
+
 export const Route = createFileRoute("/seller/requests")({
   head: () => ({
     meta: [{ title: "Requests · Bazaar Seller" }],
@@ -160,7 +162,9 @@ function RequestCard({ request, shop }: { request: SellerRequest; shop: SellerSh
   const item = shop.catalog.find(
     (entry) => entry.name.toLowerCase() === request.itemName.toLowerCase(),
   );
-  const value = item ? item.price * Math.max(1, request.qty) : 0;
+  // The price the buyer saw: the locked deal price when there is one.
+  const value = (request.unitPrice ?? item?.price ?? 0) * Math.max(1, request.qty);
+  const listValue = request.listPrice ? request.listPrice * Math.max(1, request.qty) : null;
   const wa = waLink(request.contact);
   const who = request.customerName || request.contact || "Walk-in customer";
   const open = request.status === "pending";
@@ -234,8 +238,21 @@ function RequestCard({ request, shop }: { request: SellerRequest; shop: SellerSh
             {who}
             {request.contact && request.customerName ? ` · ${request.contact}` : ""} ·{" "}
             {relativeTime(request.at)} · {shop.name}
-            {value ? ` · ~${naira(value)}` : ""}
           </p>
+          {value ? (
+            <p className="mt-0.5 flex flex-wrap items-baseline gap-1.5 text-xs">
+              <span className="font-semibold tabular-nums text-fg">{naira(value)}</span>
+              {request.dealPct !== null && listValue ? (
+                <>
+                  <span className="text-faint line-through tabular-nums">{naira(listValue)}</span>
+                  <span className="font-semibold text-teal">−{request.dealPct}% deal</span>
+                </>
+              ) : null}
+              {request.unitPrice !== null ? (
+                <span className="text-faint">held at request time</span>
+              ) : null}
+            </p>
+          ) : null}
           {request.note ? (
             <p className="mt-2 rounded-xl border border-line bg-bg px-2.5 py-1.5 text-xs">
               “{request.note}”
@@ -254,6 +271,18 @@ function RequestCard({ request, shop }: { request: SellerRequest; shop: SellerSh
             <p className="mt-2 rounded-xl bg-brand/10 px-2.5 py-1.5 text-xs text-brand">
               You: {request.reply}
             </p>
+          ) : null}
+
+          {request.messages.length > 0 ? (
+            <ul className="mt-2 space-y-1">
+              {request.messages.slice(-3).map((message) => (
+                <li key={message.id} className="flex items-center gap-1.5 text-[11px]">
+                  <MessageCircle className="size-3 shrink-0 text-faint" />
+                  <span className="truncate text-muted">{message.kind}</span>
+                  <DeliveryState message={message} />
+                </li>
+              ))}
+            </ul>
           ) : null}
 
           {request.declineReason ? (
@@ -423,5 +452,28 @@ function RequestCard({ request, shop }: { request: SellerRequest; shop: SellerSh
         </div>
       ) : null}
     </article>
+  );
+}
+
+/** What WhatsApp did with a seller message: queued, sent, or why it failed. */
+function DeliveryState({ message }: { message: DeliveryMessage }) {
+  if (message.status === "sent") {
+    return (
+      <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
+        delivered{message.provider === "console" ? " (simulated)" : ""}
+      </span>
+    );
+  }
+  if (message.status === "failed") {
+    return (
+      <span className="truncate font-semibold text-orange" title={message.lastError ?? undefined}>
+        not sent{message.lastError ? ` · ${message.lastError}` : ""}
+      </span>
+    );
+  }
+  return (
+    <span className="text-faint">
+      queued{message.attempts > 0 ? ` · retry ${message.attempts}` : ""}
+    </span>
   );
 }

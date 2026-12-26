@@ -6,6 +6,9 @@ import { mutation, query } from "./_generated/server";
 import { category, kind } from "./schema";
 import { logModeration, shopStatus } from "./lib/moderation";
 
+import { enqueueOutbound, quoteBody, replyBody, statusBody } from "./lib/outbound";
+import { publicDeal } from "./deals";
+
 /**
  * Seller-side functions. Every call carries the caller's Better Auth JWT, so the
  * owner is `ctx.auth.getUserIdentity().subject` — never an argument. A caller
@@ -66,6 +69,18 @@ async function bookingShop(ctx: MutationCtx, bookingId: Id<"bookings">) {
   return { booking, shop };
 }
 
+/** Bump a deal's redemption count and close it when it hits its cap. */
+async function countRedemption(ctx: MutationCtx, dealId: Id<"deals">) {
+  const deal = await ctx.db.get(dealId);
+  if (!deal) return;
+  const redeemed = (deal.redeemed ?? 0) + 1;
+  const limit = deal.redemptionLimit ?? null;
+  await ctx.db.patch(dealId, {
+    redeemed,
+    ...(limit !== null && redeemed >= limit ? { active: false, endsAt: Date.now() } : {}),
+  });
+}
+
 function shopSummary(shop: Doc<"shops">) {
   return {
     id: shop._id,
@@ -103,7 +118,7 @@ export const mine = query({
 
     return await Promise.all(
       shops.map(async (shop) => {
-        const [deals, bookings, photoUrl, catalog, channel] = await Promise.all([
+        const [deals, bookings, photoUrl, catalog, channel, outbound] = await Promise.all([
           ctx.db
             .query("deals")
             .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
@@ -123,6 +138,11 @@ export const mine = query({
             .query("sellerChannels")
             .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
             .first(),
+          ctx.db
+            .query("outboundMessages")
+            .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+            .order("desc")
+            .collect(),
         ]);
 
         return {
@@ -153,16 +173,7 @@ export const mine = query({
             if (left !== right) return left - right;
             return a.name.localeCompare(b.name);
           }),
-          deals: deals.map((deal) => ({
-            id: deal._id,
-            title: deal.title,
-            detail: deal.detail,
-            pct: deal.pct,
-            startsAt: deal.startsAt,
-            endsAt: deal.endsAt,
-            active: deal.active,
-            source: deal.source,
-          })),
+          deals: deals.map((deal) => ({ ...publicDeal(deal, Date.now()) })),
           requests: bookings.map((booking) => ({
             id: booking._id,
             itemName: booking.itemName,
@@ -182,6 +193,23 @@ export const mine = query({
             confirmedAt: booking.confirmedAt ?? null,
             completedAt: booking.completedAt ?? null,
             cancelledAt: booking.cancelledAt ?? null,
+            listPrice: booking.listPrice ?? null,
+            unitPrice: booking.unitPrice ?? null,
+            dealPct: booking.dealPct ?? null,
+            /** What WhatsApp has done with this request's messages. */
+            messages: outbound
+              .filter((row) => row.bookingId === booking._id)
+              .map((row) => ({
+                id: row._id,
+                kind: row.kind,
+                body: row.body,
+                status: row.status,
+                attempts: row.attempts,
+                lastError: row.lastError ?? null,
+                provider: row.provider ?? null,
+                at: row.createdAt,
+                sentAt: row.sentAt ?? null,
+              })),
           })),
         };
       }),
@@ -283,6 +311,11 @@ export const update = mutation({
   },
 });
 
+/**
+ * Publish a discount. `scope: "items"` ties it to specific catalog ids and an
+ * optional quantity, so "3+ yards of ankara at 15% off" is expressible; the
+ * request mutation reads the same fields back when it prices a booking.
+ */
 export const publishDeal = mutation({
   args: {
     shopId: v.id("shops"),
@@ -290,21 +323,50 @@ export const publishDeal = mutation({
     detail: v.string(),
     pct: v.number(),
     minutes: v.number(),
+    scope: v.optional(v.union(v.literal("shop"), v.literal("items"))),
+    itemIds: v.optional(v.array(v.id("catalogItems"))),
+    minQty: v.optional(v.number()),
+    redemptionLimit: v.optional(v.number()),
+    /** Epoch ms; a deal scheduled for later stays off the shop page until then. */
+    startsAt: v.optional(v.number()),
   },
-  handler: async (ctx, { shopId, title, detail, pct, minutes }) => {
-    await ownedShop(ctx, shopId);
+  handler: async (ctx, args) => {
+    await ownedShop(ctx, args.shopId);
+    const pct = Math.round(args.pct);
+    if (!Number.isFinite(pct) || pct < 1 || pct > 90) throw new Error("Pick a discount from 1 to 90%");
+    if (args.title.trim().length < 3) throw new Error("Give the deal a title");
+
+    const scope = args.scope === "items" ? "items" : "shop";
+    let itemIds: Id<"catalogItems">[] | undefined;
+    if (scope === "items") {
+      const wanted = [...new Set(args.itemIds ?? [])];
+      if (wanted.length === 0) throw new Error("Pick the items this deal covers");
+      for (const itemId of wanted) {
+        const item = await ctx.db.get(itemId);
+        if (!item || item.shopId !== args.shopId) throw new Error("That item is not in this shop");
+      }
+      itemIds = wanted;
+    }
+
     const now = Date.now();
-    const id = await ctx.db.insert("deals", {
-      shopId,
-      title,
-      detail,
+    const startsAt = Math.max(now, Math.min(args.startsAt ?? now, now + 60 * 24 * 30 * 60_000));
+    const minutes = Math.max(5, Math.min(args.minutes, 60 * 24 * 14));
+    return await ctx.db.insert("deals", {
+      shopId: args.shopId,
+      title: args.title.trim().slice(0, 80),
+      detail: args.detail.trim().slice(0, 160),
       pct,
-      startsAt: now,
-      endsAt: now + Math.max(5, Math.min(minutes, 60 * 24 * 14)) * 60_000,
+      startsAt,
+      endsAt: startsAt + minutes * 60_000,
       source: "app",
       active: true,
+      scope,
+      ...(itemIds ? { itemIds } : {}),
+      minQty: Math.max(1, Math.min(99, Math.round(args.minQty ?? 1))),
+      ...(args.redemptionLimit && args.redemptionLimit > 0
+        ? { redemptionLimit: Math.min(9999, Math.round(args.redemptionLimit)), redeemed: 0 }
+        : {}),
     });
-    return id;
   },
 });
 
@@ -341,6 +403,7 @@ export const setRequestStatus = mutation({
     }
 
     const now = Date.now();
+    const changed = current !== status;
     // Confirming takes the goods off the shelf; sending the request back puts them back.
     if (status === "confirmed" && current === "pending") {
       await adjustStock(ctx, booking.shopId, booking.itemName, -booking.qty);
@@ -358,6 +421,30 @@ export const setRequestStatus = mutation({
         ? { completedAt: now, confirmedAt: booking.confirmedAt ?? now }
         : {}),
     });
+
+    // One redemption per confirmed request that was priced by a deal.
+    if (status === "confirmed" && current === "pending" && booking.dealId) {
+      await countRedemption(ctx, booking.dealId);
+    }
+
+    // The buyer hears about it on WhatsApp, through the shop's own channel.
+    if (changed && (status === "confirmed" || status === "declined" || status === "completed")) {
+      const { shop } = await bookingShop(ctx, bookingId);
+      await enqueueOutbound(ctx, {
+        shop,
+        booking,
+        kind: "notification",
+        body: statusBody({
+          shopName: shop.name,
+          itemName: booking.itemName,
+          qty: booking.qty,
+          status,
+          city: shop.city,
+          amount: booking.quoteAmount ?? booking.unitPrice ?? null,
+          reason,
+        }),
+      });
+    }
     return true;
   },
 });
@@ -373,7 +460,7 @@ export const quote = mutation({
     note: v.optional(v.string()),
   },
   handler: async (ctx, { bookingId, amount, note }) => {
-    const { booking } = await bookingShop(ctx, bookingId);
+    const { booking, shop } = await bookingShop(ctx, bookingId);
     if ((booking.status ?? "pending") !== "pending") {
       throw new Error("Quotes only go out on pending requests");
     }
@@ -385,6 +472,21 @@ export const quote = mutation({
       quoteNote: note?.trim().slice(0, 200) || undefined,
       quoteAt: Date.now(),
     });
+
+    // The buyer gets the same price on WhatsApp, through the shop's channel.
+    await enqueueOutbound(ctx, {
+      shop,
+      booking,
+      kind: "quote",
+      body: quoteBody({
+        shopName: shop.name,
+        itemName: booking.itemName,
+        qty: booking.qty,
+        amount: price,
+        city: shop.city,
+        note: note?.trim() || undefined,
+      }),
+    });
     return true;
   },
 });
@@ -392,11 +494,19 @@ export const quote = mutation({
 export const replyToRequest = mutation({
   args: { bookingId: v.id("bookings"), reply: v.string() },
   handler: async (ctx, { bookingId, reply }) => {
-    await bookingShop(ctx, bookingId);
+    const { booking, shop } = await bookingShop(ctx, bookingId);
+    const text = reply.trim().slice(0, 800);
+    if (text.length < 2) throw new Error("Write a reply first");
     await ctx.db.patch(bookingId, {
-      reply: reply.slice(0, 800),
+      reply: text,
       status: "confirmed",
       repliedAt: Date.now(),
+    });
+    await enqueueOutbound(ctx, {
+      shop,
+      booking,
+      kind: "reply",
+      body: replyBody(shop.name, text),
     });
     return true;
   },

@@ -270,6 +270,19 @@ export type BookingRow = {
   confirmedAt: number | null;
   completedAt: number | null;
   cancelledAt: number | null;
+  /** Catalog price before any deal, the unit price locked at request time, and the deal that set it. */
+  listPrice: number | null;
+  unitPrice: number | null;
+  dealPct: number | null;
+  /** Everything the shop sent on WhatsApp, oldest first. */
+  messages: {
+    id: string;
+    kind: "reply" | "quote" | "notification";
+    body: string;
+    status: "queued" | "sent" | "failed";
+    at: number;
+    sentAt: number | null;
+  }[];
 };
 
 /** A review this device already wrote. */

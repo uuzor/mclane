@@ -255,10 +255,35 @@ function BookingDetail({
         </div>
       ) : null}
 
-      {live?.reply ? (
+      {/* The same text the shop sent on WhatsApp, so the buyer reads it here too. */}
+      {live?.messages.length ? (
+        <ul className="mt-2 space-y-1.5">
+          {live.messages.map((message) => (
+            <li
+              key={message.id}
+              className="rounded-[12px] bg-teal/10 px-3 py-2 text-xs text-teal"
+            >
+              <p className="whitespace-pre-line">{message.body}</p>
+              <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-teal/70">
+                WhatsApp · {message.sentAt ? relativeTime(message.sentAt) : "sending"}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : live?.reply ? (
         <p className="mt-2 rounded-[12px] bg-teal/10 px-3 py-2 text-xs text-teal">
           <span className="font-semibold">Shop replied: </span>
           {live.reply}
+        </p>
+      ) : null}
+
+      {live?.unitPrice && live.dealPct !== null ? (
+        <p className="mt-2 flex flex-wrap items-baseline gap-1.5 rounded-[12px] border border-teal/30 bg-teal/5 px-3 py-2 text-xs">
+          <span className="font-semibold text-teal">Deal price {naira(live.unitPrice)}</span>
+          {live.listPrice ? (
+            <span className="text-faint line-through tabular-nums">{naira(live.listPrice)}</span>
+          ) : null}
+          <span className="text-muted">−{live.dealPct}% · {live.qty > 1 ? `${live.qty} units` : "held for this request"}</span>
         </p>
       ) : null}
 

@@ -11,7 +11,8 @@ import {
   type Shop,
 } from "@/data/catalog";
 import { formatDistance, formatHours, isOpen } from "@/lib/geo";
-import { useShopCatalog } from "@/lib/convex/hooks";
+import { useShopCatalog, useShopDeals } from "@/lib/convex/hooks";
+import { dealNote, priceItem, type LiveDeal } from "@/lib/deals";
 import { cn } from "@/lib/cn";
 import { iconFor } from "./map-icons";
 
@@ -43,6 +44,7 @@ export function ShopPanel({
   const deals = now ? activeDeals(shop, now).sort((a, b) => b.pct - a.pct) : [];
   const top = deals[0];
   const catalog = useShopCatalog(shop.id);
+  const shopDeals = useShopDeals(shop.id) ?? [];
   const live = (catalog?.items ?? []).filter((item) => item.available);
   // Same rule as the shop page: live rows when the shop has them, the seed catalog otherwise.
   const items =
@@ -206,20 +208,16 @@ export function ShopPanel({
                       <Package className="size-4" />
                     )}
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-semibold">{item.name}</p>
-                    <p className="text-[11px] text-muted">
-                      {item.stock !== null && item.stock > 0
-                        ? `${item.stock} left`
-                        : "Ask for today’s price"}
-                    </p>
-                  </div>
-                  <p className="shrink-0 text-[13px] font-bold tabular-nums">
-                    {formatMoney(shop.city, item.price)}
-                    {item.unit ? (
-                      <span className="text-[10px] font-normal text-muted">/{item.unit}</span>
-                    ) : null}
-                  </p>
+                  <ShopPanelItem
+                    name={item.name}
+                    price={item.price}
+                    unit={item.unit}
+                    stock={item.stock}
+                    city={shop.city}
+                    itemId={catalog?.items.some((row) => row.id === item.id) ? item.id : null}
+                    deals={shopDeals}
+                    now={now}
+                  />
                 </li>
               );
             })}
@@ -227,5 +225,50 @@ export function ShopPanel({
         )}
       </div>
     </section>
+  );
+}
+
+/** One catalog row in the panel, priced with whatever deal applies right now. */
+function ShopPanelItem({
+  name,
+  price,
+  unit,
+  stock,
+  city,
+  itemId,
+  deals,
+  now,
+}: {
+  name: string;
+  price: number;
+  unit: string | null;
+  stock: number | null;
+  city: Shop["city"];
+  itemId: string | null;
+  deals: LiveDeal[];
+  now: number | null;
+}) {
+  const priced = now ? priceItem(price, deals, itemId, 1, now) : null;
+  const note = priced ? dealNote(priced) : null;
+  return (
+    <>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13px] font-semibold">{name}</p>
+        <p className="text-[11px] text-muted">
+          {note ?? (stock !== null && stock > 0 ? `${stock} left` : "Ask for today’s price")}
+        </p>
+      </div>
+      <p className="shrink-0 text-right text-[13px] font-bold tabular-nums">
+        <span className={cn(priced?.was && "text-orange")}>
+          {formatMoney(city, priced?.price ?? price)}
+        </span>
+        {priced?.was ? (
+          <span className="ml-1 text-[10px] font-normal text-faint line-through">
+            {formatMoney(city, priced.was)}
+          </span>
+        ) : null}
+        {unit ? <span className="text-[10px] font-normal text-muted">/{unit}</span> : null}
+      </p>
+    </>
   );
 }

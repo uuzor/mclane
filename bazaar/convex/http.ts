@@ -55,7 +55,8 @@ http.route({
  * POST /agent — one RPC surface for the WhatsApp seller agent service.
  * Body: { op, args }. Auth: `x-agent-key` must match BAZAAR_AGENT_KEY.
  * Ops: context | touchChannel | inbound | outbound | session.save |
- *      shop.create | catalog.upsert | catalog.setAvailability | shop.publish
+ *      shop.create | catalog.upsert | catalog.setAvailability | shop.publish |
+ *      outbound.claim | outbound.sent | outbound.failed
  */
 http.route({
   path: "/agent",
@@ -106,6 +107,26 @@ http.route({
               direction: "out",
               type: args.type ?? "text",
               body: args.body,
+            }),
+          );
+        case "outbound.claim":
+          return Response.json(
+            await ctx.runMutation(internal.agent.claimOutboundMessages, {
+              limit: args.limit ?? 10,
+            }),
+          );
+        case "outbound.sent":
+          return Response.json(
+            await ctx.runMutation(internal.agent.outboundSent, {
+              id: args.id,
+              provider: args.provider ?? "unknown",
+            }),
+          );
+        case "outbound.failed":
+          return Response.json(
+            await ctx.runMutation(internal.agent.outboundFailed, {
+              id: args.id,
+              error: args.error ?? "unknown error",
             }),
           );
         case "session.save":

@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { BadgePercent, Clock3, Flame, Plus } from "lucide-react";
+import { BadgePercent, Check, Clock3, Flame, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Card, EmptyState, PageHeading, Stat } from "@/components/seller/ui";
 import { cn } from "@/lib/cn";
-import { relativeTime } from "@/lib/seller/format";
+import { naira, relativeTime } from "@/lib/seller/format";
 import { useSeller } from "@/lib/seller/provider";
 import { useSellerMutations } from "@/lib/convex/hooks";
-import type { SellerShop } from "@/lib/seller/types";
+import type { SellerDeal, SellerShop } from "@/lib/seller/types";
 
 export const Route = createFileRoute("/seller/deals")({
   head: () => ({
@@ -47,9 +47,9 @@ function DealsPage() {
   }, []);
 
   const deals = shops.flatMap((shop) => shop.deals.map((deal) => ({ deal, shop })));
-  const live = deals.filter(({ deal }) => deal.active && (!now || deal.endsAt > now));
+  const live = deals.filter(({ deal }) => deal.live && (!now || deal.endsAt > now));
   const ended = deals
-    .filter(({ deal }) => !deal.active || (now ? deal.endsAt <= now : false))
+    .filter(({ deal }) => !deal.live || (now ? deal.endsAt <= now : false))
     .sort((a, b) => b.deal.endsAt - a.deal.endsAt);
   const best = live.reduce((max, { deal }) => Math.max(max, deal.pct), 0);
 
@@ -106,6 +106,7 @@ function DealsPage() {
                         {shop.name}
                         {deal.detail ? ` · ${deal.detail}` : ""}
                       </p>
+                      <p className="truncate text-[11px] text-faint">{dealScope(deal, shop)}</p>
                     </div>
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-orange tabular-nums">
                       <Clock3 className="size-3.5" />
@@ -149,6 +150,11 @@ function DealForm({ shops }: { shops: SellerShop[] }) {
   const [detail, setDetail] = useState("");
   const [pct, setPct] = useState(20);
   const [minutes, setMinutes] = useState(60);
+  const [scope, setScope] = useState<"shop" | "items">("shop");
+  const [itemIds, setItemIds] = useState<string[]>([]);
+  const [minQty, setMinQty] = useState(1);
+  const [cap, setCap] = useState("");
+  const [startIn, setStartIn] = useState(0);
   const [publishing, setPublishing] = useState(false);
 
   const shop = shops.find((entry) => entry.id === shopId) ?? shops[0];
@@ -161,16 +167,23 @@ function DealForm({ shops }: { shops: SellerShop[] }) {
     }
     setPublishing(true);
     try {
+      const startsAt = startIn > 0 ? Date.now() + startIn * 60_000 : undefined;
       await publishDeal({
         shopId: shop.id,
         title: title.trim(),
         detail: detail.trim(),
         pct,
         minutes,
+        scope,
+        ...(scope === "items" ? { itemIds: itemIds as never[] } : {}),
+        minQty,
+        redemptionLimit: cap ? Number(cap) : undefined,
+        ...(startsAt ? { startsAt } : {}),
       });
-      toast.success("Deal is live");
+      toast.success(startsAt ? "Deal scheduled" : "Deal is live");
       setTitle("");
       setDetail("");
+      setItemIds([]);
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -223,6 +236,115 @@ function DealForm({ shops }: { shops: SellerShop[] }) {
           />
         </div>
         <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["shop", "Whole shop"],
+              ["items", "Chosen items"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setScope(value)}
+              className={cn(
+                "h-9 rounded-full border px-3.5 text-xs font-semibold",
+                scope === value ? "border-transparent bg-fg text-bg" : "border-line text-muted",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {scope === "items" ? (
+          <div className="rounded-xl border border-line p-2">
+            {shop.catalog.length === 0 ? (
+              <p className="px-2 py-1 text-xs text-muted">
+                Add items to the catalog first, then a deal can point at them.
+              </p>
+            ) : (
+              <ul className="max-h-44 space-y-1 overflow-y-auto">
+                {shop.catalog.map((item) => {
+                  const checked = itemIds.includes(item.id);
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setItemIds((current) =>
+                            checked
+                              ? current.filter((id) => id !== item.id)
+                              : [...current, item.id],
+                          )
+                        }
+                        aria-pressed={checked}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm",
+                          checked ? "bg-surface-2 font-semibold" : "text-muted",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "grid size-4 place-items-center rounded border",
+                            checked ? "border-brand bg-brand text-white" : "border-line",
+                          )}
+                        >
+                          {checked ? <Check className="size-3" /> : null}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                        <span className="shrink-0 text-xs tabular-nums text-faint">
+                          {naira(item.price)}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-xs text-muted">
+            Deal price at
+            <input
+              type="number"
+              min={1}
+              max={99}
+              value={minQty}
+              onChange={(event) => setMinQty(Math.max(1, Math.min(99, +event.target.value || 1)))}
+              aria-label="Minimum quantity for the deal"
+              className="h-9 w-16 rounded-lg border border-line bg-surface px-2 text-sm tabular-nums outline-none focus:border-brand"
+            />
+            or more
+          </label>
+          <label className="flex items-center gap-2 text-xs text-muted">
+            Stop after
+            <input
+              type="number"
+              min={1}
+              placeholder="no limit"
+              value={cap}
+              onChange={(event) => setCap(event.target.value.replace(/\D/g, ""))}
+              aria-label="Redemption limit"
+              className="h-9 w-24 rounded-lg border border-line bg-surface px-2 text-sm tabular-nums outline-none placeholder:text-faint focus:border-brand"
+            />
+            redemptions
+          </label>
+          <label className="flex items-center gap-2 text-xs text-muted">
+            Start
+            <select
+              value={startIn}
+              onChange={(event) => setStartIn(Number(event.target.value))}
+              aria-label="When the deal starts"
+              className="h-9 rounded-lg border border-line bg-surface px-2 text-sm outline-none focus:border-brand"
+            >
+              <option value={0}>now</option>
+              <option value={30}>in 30 min</option>
+              <option value={120}>in 2 hours</option>
+              <option value={1440}>tomorrow</option>
+            </select>
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-2">
           {durations.map((duration) => (
             <button
               key={duration.label}
@@ -242,7 +364,7 @@ function DealForm({ shops }: { shops: SellerShop[] }) {
         <button
           type="button"
           onClick={() => void publish()}
-          disabled={publishing}
+          disabled={publishing || (scope === "items" && itemIds.length === 0)}
           className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full bg-fg text-sm font-semibold text-bg disabled:opacity-60 sm:w-56"
         >
           <Plus className="size-4" /> {publishing ? "Publishing…" : "Publish deal"}
@@ -250,6 +372,23 @@ function DealForm({ shops }: { shops: SellerShop[] }) {
       </div>
     </Card>
   );
+}
+
+/** "3 items · 2+ · 4 of 10 left" — what the deal actually covers. */
+function dealScope(deal: SellerDeal, shop: SellerShop) {
+  const parts: string[] = [];
+  if (deal.scope === "items") {
+    const names = shop.catalog
+      .filter((item) => deal.itemIds.includes(item.id))
+      .map((item) => item.name);
+    parts.push(names.length ? names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "") : "no items");
+  } else {
+    parts.push("whole shop");
+  }
+  if (deal.minQty > 1) parts.push(`${deal.minQty}+ only`);
+  if (deal.remaining !== null) parts.push(`${deal.redeemed}/${deal.redemptionLimit} used`);
+  if (deal.startsAt > Date.now()) parts.push("starts later");
+  return parts.join(" · ");
 }
 
 function EndButton({ dealId }: { dealId: SellerShop["deals"][number]["id"] }) {

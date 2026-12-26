@@ -2,6 +2,7 @@
  * WhatsApp seller agent service.
  *
  *   POST /simulate            local harness: { waId, text } → replies (no WhatsApp needed)
+ *   POST /outbound/drain      push one batch of queued seller messages out now
  *   POST /webhooks/composio   Composio trigger ingress
  *   GET  /webhooks/whatsapp   Meta webhook verification
  *   POST /webhooks/whatsapp   Meta Cloud API ingress
@@ -25,6 +26,7 @@ for (const file of [join(here, "..", ".env"), join(here, "..", "..", ".env")]) {
 
 const { runTurn } = await import("./src/workflow.js");
 const { sendText, channelStatus } = await import("./src/channel.js");
+const { drainOutbound, startOutboundLoop } = await import("./src/outbound.js");
 const { rpc } = await import("./src/convex.js");
 const { modelId } = await import("./src/llm.js");
 
@@ -178,6 +180,13 @@ const server = createServer(async (req, res) => {
       return json(res, 200, result);
     }
 
+    if (req.method === "POST" && url.pathname === "/outbound/drain") {
+      if (!keyOk(req)) return json(res, 401, { error: "unauthorized" });
+      const body = await readBody(req).catch(() => "{}");
+      const limit = Number(JSON.parse(body || "{}").limit ?? 10);
+      return json(res, 200, await drainOutbound(limit));
+    }
+
     if (req.method === "POST" && url.pathname === "/webhooks/whatsapp") {
       const raw = await readBody(req);
       if (!signatureOk(req, raw)) {
@@ -222,4 +231,10 @@ const server = createServer(async (req, res) => {
 server.listen(port, "0.0.0.0", () => {
   const channel = channelStatus();
   console.log(`[agent] listening on :${port} · model ${modelId} · outbound ${channel.mode}`);
+  if (process.env.OUTBOUND_POLL === "off") {
+    console.log("[outbound] polling off — POST /outbound/drain to send by hand");
+    return;
+  }
+  startOutboundLoop();
+  console.log("[outbound] polling queued seller messages");
 });

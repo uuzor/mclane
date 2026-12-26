@@ -1,7 +1,8 @@
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { adjustStock, isSoldOut } from "./lib/stock";
+import { adjustStock, catalogItem, isSoldOut } from "./lib/stock";
+import { priceFor } from "./lib/pricing";
 
 /**
  * A buyer is either the browser they booked from (deviceId) or, once they sign
@@ -70,6 +71,25 @@ export const list = query({
           confirmedAt: row.confirmedAt ?? null,
           completedAt: row.completedAt ?? null,
           cancelledAt: row.cancelledAt ?? null,
+          listPrice: row.listPrice ?? null,
+          unitPrice: row.unitPrice ?? null,
+          dealPct: row.dealPct ?? null,
+          /** What the shop sent on WhatsApp, oldest first. */
+          messages: (
+            await ctx.db
+              .query("outboundMessages")
+              .withIndex("by_booking", (q) => q.eq("bookingId", row._id))
+              .collect()
+          )
+            .sort((a, b) => a.createdAt - b.createdAt)
+            .map((message) => ({
+              id: message._id,
+              kind: message.kind,
+              body: message.body,
+              status: message.status,
+              at: message.createdAt,
+              sentAt: message.sentAt ?? null,
+            })),
         };
       }),
     );
@@ -108,14 +128,31 @@ export const add = mutation({
       throw new Error("Too many requests from this device — try again in a few minutes");
     }
 
+    const qty = Math.max(1, Math.min(99, Math.round(args.qty) || 1));
+    const now = Date.now();
+    // The price the buyer read is the price recorded here: same deals, same math.
+    const item = await catalogItem(ctx, shop._id, args.itemName);
+    const deals = await ctx.db
+      .query("deals")
+      .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+      .collect();
+    const priced = item
+      ? priceFor(item.price, deals, { itemId: item._id, qty }, now)
+      : { deal: null, price: null };
+    // A quote is the seller's price to name, so only reservations lock the deal.
+    const locked = args.kind === "reserve" ? priced : { deal: null, price: null };
+
     const identity = await ctx.auth.getUserIdentity();
     return await ctx.db.insert("bookings", {
       shopId: shop._id,
       itemName: args.itemName,
-      qty: Math.max(1, Math.min(99, Math.round(args.qty) || 1)),
+      qty,
       kind: args.kind,
       deviceId: args.deviceId,
-      at: Date.now(),
+      at: now,
+      ...(item ? { listPrice: item.price } : {}),
+      ...(locked.price !== null ? { unitPrice: locked.price } : {}),
+      ...(locked.deal ? { dealId: locked.deal._id as Id<"deals">, dealPct: locked.deal.pct } : {}),
       status: "pending",
       customerName: args.customerName?.trim().slice(0, 60) || undefined,
       contact: args.contact?.trim().slice(0, 60) || undefined,

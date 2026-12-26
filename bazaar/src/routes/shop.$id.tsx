@@ -24,12 +24,14 @@ import {
   formatMoney,
   itemsFor,
   kindById,
+  type Shop,
 } from "@/data/catalog";
 import { distanceKm, formatDistance, formatHours, isOpen } from "@/lib/geo";
 import { useNow, useStartDirections } from "@/lib/hooks";
 import { rehydrateStores, useAllShops, useBookings, useNav, useSaved } from "@/lib/stores";
 import { cn } from "@/lib/cn";
-import { useShopBySlug, useShopCatalog } from "@/lib/convex/hooks";
+import { useShopBySlug, useShopCatalog, useShopDeals } from "@/lib/convex/hooks";
+import { dealNote, priceItem, type LiveDeal } from "@/lib/deals";
 import { useShopReviews } from "@/lib/convex";
 import { relativeTime } from "@/lib/seller/format";
 import { iconFor } from "@/components/map-icons";
@@ -67,9 +69,13 @@ function ShopPage() {
   const directions = useStartDirections();
   const [tab, setTab] = useState<Tab>("catalog");
   const liveItems: LiveItem[] = useShopCatalog(id)?.items ?? [];
-  const [request, setRequest] = useState<{ name: string; quote: boolean; qty: number } | null>(
-    null,
-  );
+  const liveDeals = useShopDeals(id) ?? [];
+  const [request, setRequest] = useState<{
+    name: string;
+    quote: boolean;
+    qty: number;
+    itemId: string | null;
+  } | null>(null);
   const [search, setSearch] = useState("");
   const [quantities, setQuantities] = useState<Record<string, number>>({});
 
@@ -101,8 +107,8 @@ function ShopPage() {
   const dist = origin ? distanceKm(origin, shop) : undefined;
   const top = deals.sort((a, b) => b.pct - a.pct)[0];
 
-  function reserve(name: string, quote: boolean, qty = 1) {
-    setRequest({ name, quote, qty });
+  function reserve(name: string, quote: boolean, qty = 1, itemId: string | null = null) {
+    setRequest({ name, quote, qty, itemId });
   }
 
   const needle = search.trim().toLowerCase();
@@ -314,6 +320,10 @@ function ShopPage() {
                               const qty = quantities[item.id] ?? 1;
                               const soldOut =
                                 !item.available || (item.stock !== null && item.stock <= 0);
+                              const priced = now
+                                ? priceItem(item.price, liveDeals, item.id, qty, now)
+                                : null;
+                              const note = priced ? dealNote(priced) : null;
                               const capped = item.stock !== null ? Math.max(1, item.stock) : 99;
                               const setQty = (next: number) =>
                                 setQuantities((current) => ({
@@ -364,15 +374,26 @@ function ShopPage() {
                                         {item.description}
                                       </p>
                                     ) : null}
-                                    <p className="mt-1 text-sm font-bold tabular-nums">
-                                      {formatMoney(shop.city, item.price)}
+                                    <p className="mt-1 flex flex-wrap items-baseline gap-1.5 text-sm font-bold tabular-nums">
+                                      <span className={cn(priced?.was && "text-orange")}>
+                                        {formatMoney(shop.city, priced?.price ?? item.price)}
+                                      </span>
+                                      {priced?.was ? (
+                                        <span className="text-[11px] font-normal text-faint line-through">
+                                          {formatMoney(shop.city, priced.was)}
+                                        </span>
+                                      ) : null}
                                       {item.unit ? (
                                         <span className="text-[11px] font-normal text-muted">
-                                          {" "}
                                           / {item.unit}
                                         </span>
                                       ) : null}
                                     </p>
+                                    {note && !soldOut ? (
+                                      <p className="mt-0.5 text-[11px] font-semibold text-teal">
+                                        {note}
+                                      </p>
+                                    ) : null}
                                     {soldOut ? (
                                       <p className="mt-2 text-[11px] text-faint">
                                         Ask the shop when it is back
@@ -404,7 +425,7 @@ function ShopPage() {
                                         </div>
                                         <button
                                           type="button"
-                                          onClick={() => reserve(item.name, b2b, qty)}
+                                          onClick={() => reserve(item.name, b2b, qty, item.id)}
                                           className="h-8 flex-1 rounded-full bg-fg text-xs font-bold text-bg"
                                         >
                                           {b2b ? "Quote" : "Reserve"}
@@ -557,6 +578,16 @@ function ShopPage() {
           defaultQty={request.qty}
           kind={request.quote ? "quote" : "reserve"}
           shopName={shop.name}
+          city={shop.city}
+          listPrice={
+            liveItems.find((entry) => entry.id === request.itemId)?.price ??
+            liveItems.find((entry) => entry.name === request.name)?.price ??
+            items.find((entry) => entry.name === request.name)?.price ??
+            null
+          }
+          itemId={request.itemId}
+          deals={liveDeals}
+          now={now ?? 0}
           onClose={() => setRequest(null)}
           onSubmit={(details) => {
             addBooking({
@@ -604,6 +635,14 @@ function ShopPage() {
 
 type RequestDetails = { customerName: string; contact: string; note: string; qty: number };
 
+type SheetPricing = {
+  city: Shop["city"];
+  listPrice: number | null;
+  itemId: string | null;
+  deals: LiveDeal[];
+  now: number;
+};
+
 /** Name and phone before the request goes through — the shop needs someone to reply to. */
 function RequestSheet({
   itemName,
@@ -612,6 +651,7 @@ function RequestSheet({
   defaultQty = 1,
   onClose,
   onSubmit,
+  ...pricing
 }: {
   itemName: string;
   kind: "reserve" | "quote";
@@ -619,7 +659,7 @@ function RequestSheet({
   defaultQty?: number;
   onClose: () => void;
   onSubmit: (details: RequestDetails) => void;
-}) {
+} & SheetPricing) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [qty, setQty] = useState(defaultQty);
@@ -637,6 +677,11 @@ function RequestSheet({
     }
     onSubmit({ customerName: name.trim(), contact: phone.trim(), note: note.trim(), qty });
   }
+
+  const preview =
+    pricing.listPrice !== null && kind === "reserve"
+      ? priceItem(pricing.listPrice, pricing.deals, pricing.itemId, qty, pricing.now)
+      : null;
 
   const input =
     "h-11 w-full rounded-xl border border-line bg-bg px-3.5 text-sm outline-none placeholder:text-faint focus:border-brand";
@@ -657,6 +702,23 @@ function RequestSheet({
             <p className="mt-0.5 truncate text-sm text-muted">
               {qty} × {itemName} · {shopName}
             </p>
+            {preview ? (
+              <p className="mt-1 flex flex-wrap items-baseline gap-1.5 text-sm font-semibold tabular-nums">
+                <span className={cn(preview.was && "text-orange")}>
+                  {formatMoney(pricing.city, preview.price * qty)}
+                </span>
+                {preview.was ? (
+                  <>
+                    <span className="text-xs font-normal text-faint line-through">
+                      {formatMoney(pricing.city, preview.was * qty)}
+                    </span>
+                    <span className="text-xs font-semibold text-teal">
+                      −{preview.pct}% deal
+                    </span>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
           </div>
           <button
             type="button"
@@ -713,7 +775,9 @@ function RequestSheet({
             {kind === "quote" ? "Send quote request" : "Send reservation"}
           </button>
           <p className="text-center text-[11px] text-faint">
-            The shop sees your name and number so they can reply.
+            {preview
+              ? "The price above is held for this request. Pay at the shop."
+              : "The shop sees your name and number so they can reply."}
           </p>
         </div>
       </div>

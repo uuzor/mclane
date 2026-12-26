@@ -40,6 +40,13 @@ function useConvexShopCatalog(slug: string | undefined) {
  */
 export const useShopCatalog = convexEnabled ? useConvexShopCatalog : () => undefined;
 
+function useConvexShopDeals(slug: string | undefined) {
+  return useQuery(api.deals.live, slug ? { slug } : "skip");
+}
+
+/** Live deals for a shop, with the item scope and caps the price depends on. */
+export const useShopDeals = convexEnabled ? useConvexShopDeals : () => undefined;
+
 /** Writes. Convex re-runs every affected subscription after each one. */
 export function useSellerMutations() {
   return {
