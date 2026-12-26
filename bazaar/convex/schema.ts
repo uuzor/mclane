@@ -112,6 +112,14 @@ export default defineSchema({
     endsAt: v.number(),
     source: dealSource,
     active: v.boolean(),
+    /** "shop" (the default) covers everything; "items" only the ids listed. */
+    scope: v.optional(v.union(v.literal("shop"), v.literal("items"))),
+    itemIds: v.optional(v.array(v.id("catalogItems"))),
+    /** Quantity that unlocks the discount; 1 when absent. */
+    minQty: v.optional(v.number()),
+    /** Total redemptions allowed before the deal closes itself; unlimited when absent. */
+    redemptionLimit: v.optional(v.number()),
+    redeemed: v.optional(v.number()),
   })
     .index("by_shop", ["shopId"])
     .index("by_active", ["active"])
@@ -150,6 +158,13 @@ export default defineSchema({
     cancelledAt: v.optional(v.number()),
     /** Better Auth user id once the buyer signs in; merged with deviceId in reads. */
     buyerId: v.optional(v.string()),
+    /** Catalog price when the request was made, before any deal. */
+    listPrice: v.optional(v.number()),
+    /** Unit price actually offered, with the deal applied. Locked at request time. */
+    unitPrice: v.optional(v.number()),
+    /** The deal that produced `unitPrice`, so confirming can count the redemption. */
+    dealId: v.optional(v.id("deals")),
+    dealPct: v.optional(v.number()),
   })
     .index("by_device", ["deviceId"])
     .index("by_buyer", ["buyerId"])
@@ -224,9 +239,37 @@ export default defineSchema({
     type: v.string(),
     body: v.optional(v.string()),
     createdAt: v.number(),
+    /** Set when the message came from an `outboundMessages` row. */
+    bookingId: v.optional(v.id("bookings")),
+    outboundId: v.optional(v.id("outboundMessages")),
   })
     .index("by_waMessageId", ["waMessageId"])
     .index("by_waId", ["waId"]),
+
+  /**
+   * Seller replies, quotes and status notices waiting to leave through the
+   * agent's WhatsApp channel. The agent claims a row, sends it, then reports
+   * back; nothing else talks to Meta.
+   */
+  outboundMessages: defineTable({
+    shopId: v.id("shops"),
+    bookingId: v.optional(v.id("bookings")),
+    toWaId: v.string(),
+    kind: v.union(v.literal("reply"), v.literal("quote"), v.literal("notification")),
+    body: v.string(),
+    status: v.union(v.literal("queued"), v.literal("sent"), v.literal("failed")),
+    /** graph | composio | console — whichever channel carried it. */
+    provider: v.optional(v.string()),
+    attempts: v.number(),
+    lastError: v.optional(v.string()),
+    /** Last time an agent picked the row up, so two agents do not double-send. */
+    claimedAt: v.optional(v.number()),
+    createdAt: v.number(),
+    sentAt: v.optional(v.number()),
+  })
+    .index("by_status", ["status"])
+    .index("by_shop", ["shopId"])
+    .index("by_booking", ["bookingId"]),
 
   /** Photos, videos, voice notes and documents sent by a seller. */
   mediaAssets: defineTable({
@@ -270,7 +313,25 @@ export default defineSchema({
       v.literal("manual"),
     ),
     updatedAt: v.number(),
+    /** Last time the price was confirmed by the seller or the agent; absent on older rows. */
+    priceConfirmedAt: v.optional(v.number()),
   })
     .index("by_shop", ["shopId"])
     .index("by_shop_name", ["shopId", "name"]),
+
+  /**
+   * Buyer interest in an offer: a view when a deal renders, a chat when the
+   * WhatsApp button is tapped. Sellers are sold on the second number.
+   */
+  offerEvents: defineTable({
+    kind: v.union(v.literal("view"), v.literal("chat")),
+    shopId: v.id("shops"),
+    dealId: v.optional(v.id("deals")),
+    /** Where the tap happened: `feed`, `deal`, `shop`, `map`. */
+    source: v.optional(v.string()),
+    deviceId: v.optional(v.string()),
+    at: v.number(),
+  })
+    .index("by_deal_at", ["dealId", "at"])
+    .index("by_shop_at", ["shopId", "at"]),
 });

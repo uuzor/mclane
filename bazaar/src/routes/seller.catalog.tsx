@@ -16,7 +16,8 @@ import {
 import { toast } from "sonner";
 import { Card, EmptyState, PageHeading, Stat } from "@/components/seller/ui";
 import { cn } from "@/lib/cn";
-import { naira } from "@/lib/seller/format";
+import { naira, relativeTime } from "@/lib/seller/format";
+import { isFresh } from "../../convex/lib/offers";
 import { useSeller } from "@/lib/seller/provider";
 import { useSellerMutations } from "@/lib/convex/hooks";
 import type { SellerItem, SellerShop } from "@/lib/seller/types";
@@ -387,6 +388,7 @@ function ItemCard({
     saveItem,
     setItemAvailability,
     setItemStock,
+    confirmPrice,
     removeItem,
     attachItemImage,
     removeItemImage,
@@ -531,6 +533,15 @@ function ItemCard({
             {item.category ? `${item.category} · ` : ""}
             {item.available ? "available" : "sold out"} · {sourceLabel[item.source]}
           </p>
+          <PriceCheck
+            item={item}
+            onConfirm={() =>
+              void run(
+                () => confirmPrice({ shopId: shop.id as never, itemId: item.id as never }),
+                `${item.name}: price confirmed`,
+              )
+            }
+          />
           <button
             type="button"
             onClick={() => setEditing((open) => !open)}
@@ -853,5 +864,27 @@ function AddItem({ shops, defaultShop }: { shops: SellerShop[]; defaultShop: str
         </p>
       ) : null}
     </Card>
+  );
+}
+
+/** Only stale prices nag: one tap says the number still holds, and the feed trusts it again. */
+function PriceCheck({ item, onConfirm }: { item: SellerItem; onConfirm: () => void }) {
+  const confirmedAt = item.priceConfirmedAt ?? item.updatedAt;
+  if (isFresh(confirmedAt, Date.now())) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-1.5 text-[11px]">
+      <span className="text-orange">
+        {item.priceConfirmedAt
+          ? `price checked ${relativeTime(item.priceConfirmedAt)}`
+          : `last edited ${relativeTime(item.updatedAt)}`}
+      </span>
+      <button
+        type="button"
+        onClick={onConfirm}
+        className="rounded-full border border-line px-2 py-0.5 font-semibold text-muted"
+      >
+        Still {naira(item.price)}?
+      </button>
+    </p>
   );
 }

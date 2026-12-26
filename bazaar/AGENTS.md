@@ -505,6 +505,21 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
 - The bot says a shop is *submitted for review*, not live (`agents/src/turn.js`), and the seller feed
   reads "is in review" until approval (`convex/sellerInsights.ts`).
 
+## Large screens: list plus detail
+
+- The map's desktop layout is two columns over the map: the list sheet (`BottomSheet`, 400px at
+  `lg`) and, once a shop is selected, `ShopPanel` (`src/components/shop-panel.tsx`) at
+  `left-[432px]`. The panel is photo → name/rating/status → top deal → blurb → Directions/Save →
+  catalog preview with "Open full page" to `/shop/$id`. It closes on the X or Escape.
+- `src/routes/index.tsx` keeps `selectedId` for both breakpoints but acts on it differently:
+  `lg` selects and opens the panel, smaller screens navigate to `/shop/$id` as before. Map padding
+  left goes 430 → 850 while the panel is open so pins never sit under it.
+- `/shop/$id` is a two-column page at `lg`: a sticky 368px card (photo, chips, name, rating, hours,
+  Directions/Bookings, address/hours/WhatsApp) and a `max-w-[760px]` content column with the tabs.
+  The fixed bottom action bar is `lg:hidden`; the phone layout is unchanged.
+- `/bookings` splits at `lg` into compact request rows (`BookingRow`) and the selected request's
+  detail (`BookingDetail`, sticky right). Phones keep the stacked cards.
+
 ## Map
 
 - `src/lib/mapbox.ts` prefers the Mapbox dark style, but probes one vector tile first: a public token
@@ -544,3 +559,106 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
   "game/canvas" app from the Mapbox canvas — that is a false positive: Bazaar is a map directory, so
   `"type": "x:game"` and `public/x-banner.jpg` are deliberately omitted (the OG skill: non-games omit
   it). The two remaining BRAND WARNINGs are that heuristic, not missing work.
+- Deal pricing is one module: `convex/lib/pricing.ts` (`priceFor`, `dealApplies`, `redemptionsLeft`)
+  is imported by both the booking mutation and the buyer UI (`src/lib/deals.ts` wraps it as
+  `priceItem`/`dealNote`), so a tile can never quote a price the server will not store. Live deals
+  come from `api.deals.live` via `useShopDeals(slug)`; filter with `deal.live`, not `deal.active`.
+- Bookings snapshot `unitPrice` / `listPrice` / `dealPct` at request time; seller requests and buyer
+  bookings read those instead of recomputing, so an ended deal never rewrites an old request.
+- Seller notifications go through `outboundMessages`: confirm/quote enqueues a row, the WhatsApp
+  agent (`agents/`, port 12001) drains it and calls back `outbound.sent`/`outbound.failed`. A shop
+  with no `sellerChannels` row stays queued with "Shop has no linked WhatsApp channel" — link one by
+  registering the shop over the agent API (`POST /agent {op:"shop.create"}` with `x-agent-key:
+  $BAZAAR_AGENT_KEY`) and claiming its code in `/seller/settings`. Check state with
+  `npx convex data outboundMessages --limit 3`.
+- Shops are invisible to buyers until an admin approves them in `/admin/shops`; `ADMIN_EMAILS` grants
+  the role by email, so signing up with that address is the fastest way in on a dev deployment.
+
+## Deals feed, offer tracking and price freshness
+
+- **Surfaces.** `/deals` (`src/routes/deals.index.tsx`) is the buyer feed ("Live deals near you");
+  `/deals/$id` (`src/routes/deals.$id.tsx`) is the page a seller pastes into a WhatsApp status; the map
+  shell links to the feed (`Deals feed` chip, `Deals · n` filter). `OfferRow`
+  (`src/components/offer-row.tsx`) renders one offer, `src/lib/offers.ts` holds the client types, and
+  `convex/lib/offers.ts` holds the ranking and freshness rules the backend and UI share.
+- **Item vs shop deals.** An item-scoped deal (`scope: "items"` + `itemIds`) headlines that item's
+  price. A shop-wide deal has no headline item and is advertised "from ₦x" — `fromPrice`, the cheapest
+  available item's discounted price. Do not fall back to the cheapest item as the headline: "Lace, 5
+  yards — from ₦255" reads as a broken page.
+- **Freshness.** `catalogItems.priceConfirmedAt` is the timestamp buyers see. `FRESH_DAYS = 7`; rows
+  written before the field existed fall back to `updatedAt`. Agent item upserts and manual seller price
+  patches set it. `/seller/catalog` shows a one-tap "Still ₦x?" (`seller.confirmPrice`) only when the
+  price is already stale, so the prompt stays rare.
+- **Tracking.** `offerEvents` rows (`view` | `chat` | `call` | `directions`, plus `source` =
+  `deal` | `feed` | `shop`) are written through `useTrackOffer`/`useTrackChat` with the client
+  `deviceId`. `events.forSeller` aggregates the last 7 days for the stats on `/seller/deals`.
+- **Sharing.** `shareDeal` (`src/lib/share.ts`) prefers the native sheet and falls back to the
+  clipboard with a toast. Crawler previews come from `loadDealMeta`, a `createServerFn` inside
+  `deals.$id.tsx`; `src/lib/offers.server.ts` must stay out of the client bundle. `head` only sees
+  loader data during SSR, so the tab title is also set in an effect.
+- **Bots publish deals.** `POST /deals` accepts `itemNames?: string[]` (case-insensitive match against
+  the shop catalog) and `minQty?`; `POST /agent` op `deal.end` retires one (`{ shopSlug, dealId }`).
+  Auth is `x-bazaar-key` / `x-agent-key` as before.
+
+## Business direction (settled with the owner)
+
+**Bazaar is a live feed of local offers and prices, not a static directory.** The job it sells:
+"what can I get near me, at what price, right now". The map is discovery, the price is the hook, and
+the deals feed is the heartbeat — a deal expiring tonight is the only reason a buyer returns on
+Tuesday. Static listings rot; offers stay fresh because sellers *want* to broadcast discounts.
+
+### What it deliberately is not
+- **No delivery, no deposits, no payment custody.** Those were the four things that made the original
+  reservation framing operationally impossible (no-show cost, spoilage, rider supply, payment
+  licensing). Paystack subaccounts only if deposits ever come back, never holding seller money.
+- **No heavy KYC.** Local trust is enforced by proximity; the product verifies the *shop* and the
+  *transaction*, never the person. Tiers: phone claim + address photo (kills price-bait), review
+  rights unlocked by a redeemed counter code (kills review farming), two peer/three-buyer vouches
+  (stand-in for a credit check). Government ID and registration papers are the wrong cost and signal.
+- **No food in v1.** Perishables make a soft reservation worthless to the seller and drag in delivery,
+  which is Chowdeck/GIG/Glovo's game. Food returns only alongside real logistics.
+
+### The three hard problems, in order of danger
+1. **Price freshness.** One stale price and the layer loses trust. Freshness must be a byproduct of
+   what sellers already do: a WhatsApp pulse every few days ("Ankara still ₦12,000? ✅ / ✏️"), a
+   visible `last confirmed` timestamp that sorts the feed and rewards fresh sellers with position, and
+   a one-tap "price at shop was different" buyer report — simultaneously the data moat and moderation.
+2. **Price opacity is cultural.** In Balogun/Mile 12 published prices are a competitive liability and
+   buyers expect to haggle. Prices are approximate (bands, "from ₦X", a legitimate "ask" state);
+   offers are precise. Discounts are advertising and sellers will maintain them.
+3. **Density.** Structure horizontal (any vertical), but seed one dense cluster — a search that returns
+   one result loses the buyer. Coverage is measured per geography × category, expanded by playbook.
+
+### What the seller buys
+A listing is free everywhere; they pay for reach and a reason to be chosen. North-star seller metric
+is **WhatsApp clicks** (where Nigerian commerce actually closes). Products, in order: free boosted
+offer for the first cohort → paid bundles priced for a market trader (₦2,000 / three days, not a
+subscription) → category broadcast to buyers who opted into a category × LGA. Promotions are created
+in chat, not in a form: seller texts the agent "lace 20% off till Sunday", agent drafts, seller taps
+yes, it posts to the feed and their storefront. That is also the only catalog-freshness strategy that
+survives real sellers.
+
+### Reprioritisation
+Invest: deals feed (countdown, caps, WhatsApp surfacing), shop page as a shareable link-in-bio
+storefront, search/filters (open now, category, LGA, has a deal), price band + last-confirmed + buyer
+price report, WhatsApp click tracking, boost placement.
+De-emphasise: reservations as the hero action (now lead capture), bulk quote flows for
+resellers/distributors, seller CRM depth, exact mandatory pricing, delivery/payments.
+
+### Metrics and kill criterion
+Coverage per category × LGA plus % shops with a price confirmed in 7 days; funnel search → shop page →
+WhatsApp click (instrument before selling it); deal views → claims, and repeat use; seller retention
+(second promotion inside 30 days unprompted); buyer price-mismatch reports per 100 listings.
+Kill criterion: if 30 days into one cluster under 25% of shops refresh a price in a week, the freshness
+loop is broken and traffic cannot fix it.
+
+### Competitive frame
+Not Jiji's traffic or Google's POIs — beat them on *what things cost today and what's on offer*,
+especially open-air stalls that will never reach a map. Twelve months of price history is the asset a
+distributor will eventually pay more for than a consumer will.
+
+### Open decisions
+1. First cluster: fabric/tailoring in Balogun/Yaba (high ticket, deposits already normal, repeat
+   buyers) vs. one mixed LGA such as Yaba (proves horizontality early).
+2. Does v1 sell promotion at all, or stay free until click data exists? Recommendation: free for the
+   first cohort, sell from month two once a seller can be shown "47 views, 9 WhatsApp chats".

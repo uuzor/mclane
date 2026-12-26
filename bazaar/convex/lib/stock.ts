@@ -1,7 +1,7 @@
 import type { MutationCtx } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 
-async function findItem(ctx: MutationCtx, shopId: Id<"shops">, itemName: string) {
+export async function findItem(ctx: MutationCtx, shopId: Id<"shops">, itemName: string) {
   const items = await ctx.db
     .query("catalogItems")
     .withIndex("by_shop", (q) => q.eq("shopId", shopId))
@@ -9,6 +9,9 @@ async function findItem(ctx: MutationCtx, shopId: Id<"shops">, itemName: string)
   const wanted = itemName.trim().toLowerCase();
   return items.find((item) => item.name.toLowerCase() === wanted) ?? null;
 }
+
+/** The catalog row for a name in this shop, or null when the shop never listed it. */
+export const catalogItem = findItem;
 
 /**
  * Move an item's stock by `delta`, never below zero. Items without a tracked
