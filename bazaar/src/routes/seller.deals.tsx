@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { BadgePercent, Check, Clock3, Flame, Plus } from "lucide-react";
+import { BadgePercent, Check, Clock3, Copy, Flame, MessageCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Card, EmptyState, PageHeading, Stat } from "@/components/seller/ui";
 import { cn } from "@/lib/cn";
+import { dealUrl } from "@/lib/share";
 import { naira, relativeTime } from "@/lib/seller/format";
 import { useSeller } from "@/lib/seller/provider";
-import { useSellerMutations } from "@/lib/convex/hooks";
+import { useSellerEventStats, useSellerMutations } from "@/lib/convex/hooks";
 import type { SellerDeal, SellerShop } from "@/lib/seller/types";
 
 export const Route = createFileRoute("/seller/deals")({
@@ -46,6 +47,11 @@ function DealsPage() {
     return () => window.clearInterval(timer);
   }, []);
 
+  const stats = useSellerEventStats(7);
+  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  const viewsFor = (dealId: string) =>
+    stats?.deals.find((entry) => entry.dealId === dealId) ?? { views: 0, chats: 0 };
+
   const deals = shops.flatMap((shop) => shop.deals.map((deal) => ({ deal, shop })));
   const live = deals.filter(({ deal }) => deal.live && (!now || deal.endsAt > now));
   const ended = deals
@@ -76,9 +82,16 @@ function DealsPage() {
         />
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <Stat label="Live now" value={live.length} icon={Flame} tone={live.length ? "orange" : "plain"} />
             <Stat label="Biggest discount" value={best ? `${best}%` : "—"} hint="on a live deal" />
+            <Stat
+              label="WhatsApp chats"
+              value={stats?.chats ?? 0}
+              icon={MessageCircle}
+              hint={`${count(stats?.views ?? 0, "view")} · 7 days`}
+              tone={stats?.chats ? "green" : "plain"}
+            />
             <Stat label="Ended" value={ended.length} hint="last 30 days" />
           </div>
 
@@ -107,11 +120,17 @@ function DealsPage() {
                         {deal.detail ? ` · ${deal.detail}` : ""}
                       </p>
                       <p className="truncate text-[11px] text-faint">{dealScope(deal, shop)}</p>
+                      <p className="truncate text-[11px] text-faint">
+                        {count(viewsFor(deal.id).views, "view")} ·{" "}
+                        {count(viewsFor(deal.id).chats, "WhatsApp chat")}
+                        this week
+                      </p>
                     </div>
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-orange tabular-nums">
                       <Clock3 className="size-3.5" />
                       {now ? countdown(deal.endsAt, now) : relativeTime(deal.endsAt)}
                     </span>
+                    <CopyLink dealId={deal.id} />
                     <EndButton dealId={deal.id} />
                   </li>
                 ))}
@@ -389,6 +408,24 @@ function dealScope(deal: SellerDeal, shop: SellerShop) {
   if (deal.remaining !== null) parts.push(`${deal.redeemed}/${deal.redemptionLimit} used`);
   if (deal.startsAt > Date.now()) parts.push("starts later");
   return parts.join(" · ");
+}
+
+/** The link a seller pastes into their WhatsApp status: it opens this offer. */
+function CopyLink({ dealId }: { dealId: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        navigator.clipboard
+          .writeText(dealUrl(dealId))
+          .then(() => toast.success("Link copied — paste it in your WhatsApp status"))
+          .catch(() => toast.error("Could not copy the link"));
+      }}
+      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-line px-2.5 text-xs font-medium text-muted"
+    >
+      <Copy className="size-3" /> Link
+    </button>
+  );
 }
 
 function EndButton({ dealId }: { dealId: SellerShop["deals"][number]["id"] }) {

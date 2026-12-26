@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "convex/react";
 import { makeFunctionReference } from "convex/server";
-import { convexEnabled } from "@/lib/convex";
+import { convexEnabled, deviceId } from "@/lib/convex";
+import { reportError } from "@/lib/observability";
 import { api } from "../../../convex/_generated/api";
 import type { Shop } from "@/data/catalog";
 
@@ -47,6 +48,37 @@ function useConvexShopDeals(slug: string | undefined) {
 /** Live deals for a shop, with the item scope and caps the price depends on. */
 export const useShopDeals = convexEnabled ? useConvexShopDeals : () => undefined;
 
+/** The offers feed: every live deal with its shop, its priced item and its freshness. */
+function useConvexDealFeed(args: { city?: string; category?: Shop["category"] }) {
+  return useQuery(api.deals.feed, args);
+}
+export const useDealFeed = convexEnabled ? useConvexDealFeed : () => undefined;
+
+/** One offer, for the shareable deal page. */
+function useConvexDeal(id: string | undefined) {
+  return useQuery(api.deals.byId, id ? { id } : "skip");
+}
+export const useDeal = convexEnabled ? useConvexDeal : () => undefined;
+
+/** Views and WhatsApp chats on the signed-in seller's offers. */
+export function useSellerEventStats(days = 7) {
+  return useQuery(api.events.forSeller, { days });
+}
+
+/** Records that a buyer saw an offer, or tapped through to chat. Fire and forget. */
+export function useTrackOffer() {
+  const track = useMutation(api.events.track);
+  return (args: {
+    kind: "view" | "chat";
+    shopSlug: string;
+    dealId?: string;
+    source?: string;
+  }) =>
+    track({ ...args, deviceId: deviceId() }).catch((error: Error) => {
+      reportError(error, { integration: "convex", area: "offer-event" });
+    });
+}
+
 /** Writes. Convex re-runs every affected subscription after each one. */
 export function useSellerMutations() {
   return {
@@ -64,6 +96,7 @@ export function useSellerMutations() {
     saveItem: useMutation(api.seller.upsertCatalogItem),
     setItemAvailability: useMutation(api.seller.setCatalogAvailability),
     setItemStock: useMutation(api.seller.setCatalogStock),
+    confirmPrice: useMutation(api.seller.confirmPrice),
     removeItem: useMutation(api.seller.removeCatalogItem),
     attachItemImage: useMutation(api.catalog.attachImage),
     removeItemImage: useMutation(api.catalog.removeImage),

@@ -313,7 +313,25 @@ export default defineSchema({
       v.literal("manual"),
     ),
     updatedAt: v.number(),
+    /** Last time the price was confirmed by the seller or the agent; absent on older rows. */
+    priceConfirmedAt: v.optional(v.number()),
   })
     .index("by_shop", ["shopId"])
     .index("by_shop_name", ["shopId", "name"]),
+
+  /**
+   * Buyer interest in an offer: a view when a deal renders, a chat when the
+   * WhatsApp button is tapped. Sellers are sold on the second number.
+   */
+  offerEvents: defineTable({
+    kind: v.union(v.literal("view"), v.literal("chat")),
+    shopId: v.id("shops"),
+    dealId: v.optional(v.id("deals")),
+    /** Where the tap happened: `feed`, `deal`, `shop`, `map`. */
+    source: v.optional(v.string()),
+    deviceId: v.optional(v.string()),
+    at: v.number(),
+  })
+    .index("by_deal_at", ["dealId", "at"])
+    .index("by_shop_at", ["shopId", "at"]),
 });

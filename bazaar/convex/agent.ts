@@ -356,6 +356,7 @@ export const upsertCatalog = internalMutation({
           tags: item.tags ?? match.tags,
           source: item.source,
           updatedAt: now,
+          priceConfirmedAt: now,
         });
         updated += 1;
       } else {
@@ -373,6 +374,7 @@ export const upsertCatalog = internalMutation({
           available: stock === undefined || stock > 0,
           source: item.source,
           updatedAt: now,
+          priceConfirmedAt: now,
         });
         created += 1;
       }

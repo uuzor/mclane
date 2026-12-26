@@ -34,6 +34,8 @@ async function publicItem(ctx: QueryCtx, item: Doc<"catalogItems">) {
     sortOrder: item.sortOrder ?? null,
     source: item.source,
     updatedAt: item.updatedAt,
+    /** Freshness of the price itself; the feed ranks on it and the shop page shows it. */
+    priceConfirmedAt: item.priceConfirmedAt ?? item.updatedAt,
   };
 }
 

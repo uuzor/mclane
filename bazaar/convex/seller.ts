@@ -165,6 +165,7 @@ export const mine = query({
                 available: item.available,
                 source: item.source,
                 updatedAt: item.updatedAt,
+                priceConfirmedAt: item.priceConfirmedAt ?? null,
               })),
             )
           ).sort((a, b) => {
@@ -574,6 +575,7 @@ export const upsertCatalogItem = mutation({
       unit: args.unit?.trim() || undefined,
       source: "manual" as const,
       updatedAt: Date.now(),
+      priceConfirmedAt: Date.now(),
       ...(tracksStock ? { stock, available: stockAllowsSale(stock) } : {}),
     };
 
@@ -621,6 +623,18 @@ export const setCatalogStock = mutation({
       available: stockAllowsSale(next),
       updatedAt: Date.now(),
     });
+    return true;
+  },
+});
+
+/** "Still ₦2,500?" — one tap keeps the feed honest without retyping the price. */
+export const confirmPrice = mutation({
+  args: { shopId: v.id("shops"), itemId: v.id("catalogItems") },
+  handler: async (ctx, { shopId, itemId }) => {
+    await ownedShop(ctx, shopId);
+    const item = await ctx.db.get(itemId);
+    if (!item || item.shopId !== shopId) throw new Error("Item not found");
+    await ctx.db.patch(itemId, { priceConfirmedAt: Date.now() });
     return true;
   },
 });

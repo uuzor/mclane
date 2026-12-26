@@ -30,7 +30,7 @@ import { distanceKm, formatDistance, formatHours, isOpen } from "@/lib/geo";
 import { useNow, useStartDirections } from "@/lib/hooks";
 import { rehydrateStores, useAllShops, useBookings, useNav, useSaved } from "@/lib/stores";
 import { cn } from "@/lib/cn";
-import { useShopBySlug, useShopCatalog, useShopDeals } from "@/lib/convex/hooks";
+import { useShopBySlug, useShopCatalog, useShopDeals, useTrackOffer } from "@/lib/convex/hooks";
 import { dealNote, priceItem, type LiveDeal } from "@/lib/deals";
 import { useShopReviews } from "@/lib/convex";
 import { relativeTime } from "@/lib/seller/format";
@@ -50,6 +50,8 @@ type LiveItem = {
   stock: number | null;
   available: boolean;
   imageUrl: string | null;
+  /** When the price was last confirmed; absent on catalogues written before freshness. */
+  priceConfirmedAt?: number;
 };
 
 function ShopPage() {
@@ -70,6 +72,9 @@ function ShopPage() {
   const [tab, setTab] = useState<Tab>("catalog");
   const liveItems: LiveItem[] = useShopCatalog(id)?.items ?? [];
   const liveDeals = useShopDeals(id) ?? [];
+  const trackOffer = useTrackOffer();
+  const trackChat = () =>
+    trackOffer({ kind: "chat", shopSlug: id, ...(liveDeals[0] ? { dealId: liveDeals[0].id } : {}), source: "shop" });
   const [request, setRequest] = useState<{
     name: string;
     quote: boolean;
@@ -260,6 +265,7 @@ function ShopPage() {
                         href={`https://wa.me/${shop.phone.replace(/\D/g, "")}`}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={() => void trackChat()}
                         className="inline-flex items-center gap-1.5 font-semibold text-teal"
                       >
                         <MessageCircle className="size-3.5" />
@@ -389,6 +395,11 @@ function ShopPage() {
                                         </span>
                                       ) : null}
                                     </p>
+                                    {item.priceConfirmedAt ? (
+                                      <p className="mt-0.5 text-[10px] text-faint">
+                                        price checked {relativeTime(item.priceConfirmedAt, now ?? Date.now())}
+                                      </p>
+                                    ) : null}
                                     {note && !soldOut ? (
                                       <p className="mt-0.5 text-[11px] font-semibold text-teal">
                                         {note}
@@ -560,6 +571,7 @@ function ShopPage() {
                     href={`https://wa.me/${shop.phone.replace(/\D/g, "")}`}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={() => void trackChat()}
                     className="inline-flex h-10 items-center gap-2 rounded-full border border-line-strong px-4 font-semibold"
                   >
                     <MessageCircle className="size-4" />

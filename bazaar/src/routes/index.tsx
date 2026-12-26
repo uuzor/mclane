@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -251,6 +251,13 @@ function Home() {
           <AccountChip className="hidden lg:flex" />
         </div>
         <div className="no-scrollbar pointer-events-auto mt-2 flex gap-2 overflow-x-auto px-3 pb-1">
+          <Link
+            to="/deals"
+            className="glass inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold"
+          >
+            <Flame className="size-3.5 text-orange" />
+            Deals feed
+          </Link>
           <Chip active={dealsOnly} onClick={() => setDealsOnly((v) => !v)} accent>
             <Flame className="size-3.5" />
             Deals{dealCount ? ` · ${dealCount}` : ""}

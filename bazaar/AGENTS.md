@@ -574,6 +574,32 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
 - Shops are invisible to buyers until an admin approves them in `/admin/shops`; `ADMIN_EMAILS` grants
   the role by email, so signing up with that address is the fastest way in on a dev deployment.
 
+## Deals feed, offer tracking and price freshness
+
+- **Surfaces.** `/deals` (`src/routes/deals.index.tsx`) is the buyer feed ("Live deals near you");
+  `/deals/$id` (`src/routes/deals.$id.tsx`) is the page a seller pastes into a WhatsApp status; the map
+  shell links to the feed (`Deals feed` chip, `Deals · n` filter). `OfferRow`
+  (`src/components/offer-row.tsx`) renders one offer, `src/lib/offers.ts` holds the client types, and
+  `convex/lib/offers.ts` holds the ranking and freshness rules the backend and UI share.
+- **Item vs shop deals.** An item-scoped deal (`scope: "items"` + `itemIds`) headlines that item's
+  price. A shop-wide deal has no headline item and is advertised "from ₦x" — `fromPrice`, the cheapest
+  available item's discounted price. Do not fall back to the cheapest item as the headline: "Lace, 5
+  yards — from ₦255" reads as a broken page.
+- **Freshness.** `catalogItems.priceConfirmedAt` is the timestamp buyers see. `FRESH_DAYS = 7`; rows
+  written before the field existed fall back to `updatedAt`. Agent item upserts and manual seller price
+  patches set it. `/seller/catalog` shows a one-tap "Still ₦x?" (`seller.confirmPrice`) only when the
+  price is already stale, so the prompt stays rare.
+- **Tracking.** `offerEvents` rows (`view` | `chat` | `call` | `directions`, plus `source` =
+  `deal` | `feed` | `shop`) are written through `useTrackOffer`/`useTrackChat` with the client
+  `deviceId`. `events.forSeller` aggregates the last 7 days for the stats on `/seller/deals`.
+- **Sharing.** `shareDeal` (`src/lib/share.ts`) prefers the native sheet and falls back to the
+  clipboard with a toast. Crawler previews come from `loadDealMeta`, a `createServerFn` inside
+  `deals.$id.tsx`; `src/lib/offers.server.ts` must stay out of the client bundle. `head` only sees
+  loader data during SSR, so the tab title is also set in an effect.
+- **Bots publish deals.** `POST /deals` accepts `itemNames?: string[]` (case-insensitive match against
+  the shop catalog) and `minQty?`; `POST /agent` op `deal.end` retires one (`{ shopSlug, dealId }`).
+  Auth is `x-bazaar-key` / `x-agent-key` as before.
+
 ## Business direction (settled with the owner)
 
 **Bazaar is a live feed of local offers and prices, not a static directory.** The job it sells:
