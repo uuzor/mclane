@@ -559,3 +559,17 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
   "game/canvas" app from the Mapbox canvas — that is a false positive: Bazaar is a map directory, so
   `"type": "x:game"` and `public/x-banner.jpg` are deliberately omitted (the OG skill: non-games omit
   it). The two remaining BRAND WARNINGs are that heuristic, not missing work.
+- Deal pricing is one module: `convex/lib/pricing.ts` (`priceFor`, `dealApplies`, `redemptionsLeft`)
+  is imported by both the booking mutation and the buyer UI (`src/lib/deals.ts` wraps it as
+  `priceItem`/`dealNote`), so a tile can never quote a price the server will not store. Live deals
+  come from `api.deals.live` via `useShopDeals(slug)`; filter with `deal.live`, not `deal.active`.
+- Bookings snapshot `unitPrice` / `listPrice` / `dealPct` at request time; seller requests and buyer
+  bookings read those instead of recomputing, so an ended deal never rewrites an old request.
+- Seller notifications go through `outboundMessages`: confirm/quote enqueues a row, the WhatsApp
+  agent (`agents/`, port 12001) drains it and calls back `outbound.sent`/`outbound.failed`. A shop
+  with no `sellerChannels` row stays queued with "Shop has no linked WhatsApp channel" — link one by
+  registering the shop over the agent API (`POST /agent {op:"shop.create"}` with `x-agent-key:
+  $BAZAAR_AGENT_KEY`) and claiming its code in `/seller/settings`. Check state with
+  `npx convex data outboundMessages --limit 3`.
+- Shops are invisible to buyers until an admin approves them in `/admin/shops`; `ADMIN_EMAILS` grants
+  the role by email, so signing up with that address is the fastest way in on a dev deployment.
