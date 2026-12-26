@@ -32,7 +32,7 @@ import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { cn } from "@/lib/cn";
 import { dayLabel, naira, nairaShort, percent, relativeTime } from "@/lib/seller/format";
 import { useSeller } from "@/lib/seller/provider";
-import type { SellerFeedEvent } from "@/lib/seller/types";
+import type { SellerFeedEvent, SellerShop } from "@/lib/seller/types";
 
 export const Route = createFileRoute("/seller/")({
   head: () => ({
@@ -40,6 +40,50 @@ export const Route = createFileRoute("/seller/")({
   }),
   component: OverviewPage,
 });
+
+/**
+ * Shops are invisible to buyers until an admin approves them, so a seller has to be
+ * told where each shop stands instead of wondering why the map looks empty.
+ */
+function ReviewBanner({ shops }: { shops: SellerShop[] }) {
+  const waiting = shops.filter((shop) => shop.status !== "approved");
+  if (waiting.length === 0) return null;
+
+  return (
+    <div className="space-y-2">
+      {waiting.map((shop) => {
+        const rejected = shop.status === "rejected" || shop.status === "suspended";
+        return (
+          <div
+            key={shop.id}
+            className={cn(
+              "rounded-2xl border px-4 py-3 text-sm",
+              rejected
+                ? "border-pink/40 bg-pink/10 text-pink"
+                : "border-orange/40 bg-orange/10 text-orange",
+            )}
+          >
+            <p className="font-semibold">
+              {rejected ? `${shop.name} is not live` : `${shop.name} is in review`}
+            </p>
+            <p className="mt-0.5 text-xs opacity-90">
+              {rejected
+                ? shop.rejectionReason || "A reviewer paused this shop. Update it and reply to hear back."
+                : "You can keep editing. Buyers see it as soon as a reviewer approves it, usually the same day."}
+            </p>
+            <Link
+              to="/shop/$id"
+              params={{ id: shop.slug }}
+              className="mt-1.5 inline-flex text-xs font-semibold underline"
+            >
+              Preview what buyers will see
+            </Link>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function useMounted() {
   const [mounted, setMounted] = useState(false);
@@ -82,6 +126,7 @@ function OverviewPage() {
 
   return (
     <div className="space-y-5">
+      <ReviewBanner shops={shops} />
       <PageHeading
         title={`Hello, ${firstName}`}
         subtitle={

@@ -82,15 +82,15 @@ shops: + status: pending | approved | rejected | suspended   // default pending
 
 moderationEvents: { shopId, action, byEmail, at, reason? }
 ```
-- [ ] `seller.create` and the bot's `shop.publish` write `pending`.
-- [ ] Public surfaces filter to `approved`: `shops.list`, `shops.search`, `/catalog`, deals feed,
+- [x] `seller.create` and the bot's `shop.publish` write `pending`.
+- [x] Public surfaces filter to `approved`: `shops.list`, `shops.search`, `/catalog`, deals feed,
       shop page by slug.
-- [ ] `seller.mine` returns every status so the owner can edit a pending shop.
-- [ ] `moderation.queue` / `moderation.decide` — admin by `ADMIN_EMAILS`, writes audit rows.
-- [ ] Seller banner by status; owner-only preview of a pending shop, 404 for everyone else.
-- [ ] `/admin/shops`: queue, detail (photos, catalog, transcript), approve/reject with a reason.
-- [ ] Bot says "in review, we'll message you when it's live" instead of "you're live".
-- [ ] Backfill existing shops → `approved`.
+- [x] `seller.mine` returns every status so the owner can edit a pending shop.
+- [x] `moderation.queue` / `moderation.decide` — admin by `ADMIN_EMAILS`, writes audit rows.
+- [x] Seller banner by status; owner-only preview of a pending shop, 404 for everyone else.
+- [x] `/admin/shops`: queue, detail (photos, catalog, transcript), approve/reject with a reason.
+- [x] Bot says "in review, we'll message you when it's live" instead of "you're live".
+- [x] Backfill existing shops → `approved`.
 
 **Done when:** a new shop is invisible publicly until approved, and approval appears everywhere
 without a reload.

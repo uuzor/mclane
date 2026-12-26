@@ -9,7 +9,7 @@ import { distanceKm, formatDistance, formatHours, isOpen } from "@/lib/geo";
 import { useNow, useStartDirections } from "@/lib/hooks";
 import { rehydrateStores, useAllShops, useBookings, useNav, useSaved } from "@/lib/stores";
 import { cn } from "@/lib/cn";
-import { useShopCatalog } from "@/lib/convex/hooks";
+import { useShopBySlug, useShopCatalog } from "@/lib/convex/hooks";
 import { useShopReviews } from "@/lib/convex";
 import { relativeTime } from "@/lib/seller/format";
 import { iconFor } from "@/components/map-icons";
@@ -35,7 +35,11 @@ function ShopPage() {
   const navigate = useNavigate();
   const now = useNow(1000);
   const shops = useAllShops();
-  const shop = shops.find((s) => s.id === id);
+  // A shop still in review is absent from the public feed, so the owner's preview
+  // comes from `shops.bySlug`, which returns it only to the account that owns it.
+  const preview = useShopBySlug(id);
+  const shop = shops.find((s) => s.id === id) ?? preview ?? undefined;
+  const inReview = preview?.status ? preview.status !== "approved" : false;
   const origin = useNav((s) => s.origin);
   const saved = useSaved((s) => s.ids.includes(id));
   const toggleSaved = useSaved((s) => s.toggle);
@@ -102,6 +106,11 @@ function ShopPage() {
         </div>
 
         <div className="relative z-10 -mt-12 px-4">
+          {inReview && (
+            <div className="mb-3 rounded-2xl border border-orange/40 bg-orange/10 px-3 py-2 text-xs font-semibold text-orange">
+              Preview — this shop is not public yet. Only you can see this page until a reviewer approves it.
+            </div>
+          )}
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold text-white" style={{ background: kind.color }}>
               <Icon className="size-3.5" strokeWidth={2.4} />{kind.label.replace(/s$/, "")}

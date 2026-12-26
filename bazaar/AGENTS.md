@@ -487,6 +487,24 @@ never:   build an app for a greeting/number/question; invent imagine_* calls;
   average price), category chips, inline price and stock steppers, availability toggle, per-item
   photo upload, and an add-item form that takes name, price, unit, category and stock.
 
+## Shop moderation (phase 1)
+
+- `shops.status` is `pending | approved | rejected | suspended`; new rows from `seller:create` and the
+  bot's `shop.publish` are `pending`. Rows written before moderation have no status and are treated as
+  `pending` by `shopStatus()` in `convex/lib/moderation.ts`.
+- Every public read gates on it: `shops.list`, `shops.search`, `catalog.forShop`, `deals.live` and the
+  `/catalog` HTTP action (`404` for unapproved shops). `shops.bySlug` uses `visibleTo`, so the owner
+  can preview their own shop and everyone else gets `null` — the shop page then renders Not Found.
+- Reviewers are emails in the `ADMIN_EMAILS` deployment variable (`npx convex env set ADMIN_EMAILS
+  "a@b.com,c@d.com"`); `requireAdmin` compares the Better Auth JWT email against it.
+  `convex/moderation.ts` has `queue`, `detail`, `approve`, `reject` (reason required), `suspend` and
+  `backfillApproved`; every decision writes a `moderationEvents` row.
+- `/admin/shops` is the queue UI. The seller dashboard shows a banner per status (`ReviewBanner` in
+  `src/routes/seller.index.tsx`) and the shop page shows "Preview — this shop is not public yet" for
+  the owner.
+- The bot says a shop is *submitted for review*, not live (`agents/src/turn.js`), and the seller feed
+  reads "is in review" until approval (`convex/sellerInsights.ts`).
+
 ## Map
 
 - `src/lib/mapbox.ts` prefers the Mapbox dark style, but probes one vector tile first: a public token

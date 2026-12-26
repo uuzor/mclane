@@ -2,6 +2,7 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { category, kind } from "./schema";
+import { isApproved, shopStatus, viewerId, visibleTo } from "./lib/moderation";
 
 /** The shop's own photo, else the first item photo: a shelf beats a stock illustration. */
 async function shopCoverUrl(ctx: QueryCtx, shop: Doc<"shops">) {
@@ -56,14 +57,16 @@ export const list = query({
       : await ctx.db.query("shops").collect();
 
     return await Promise.all(
-      shops.map(async (shop) => {
-        const deals = await ctx.db
-          .query("deals")
-          .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
-          .collect();
-        const live = deals.filter((d) => d.active && d.endsAt > now);
-        return shopOut(ctx, shop, live);
-      }),
+      shops
+        .filter(isApproved)
+        .map(async (shop) => {
+          const deals = await ctx.db
+            .query("deals")
+            .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+            .collect();
+          const live = deals.filter((d) => d.active && d.endsAt > now);
+          return shopOut(ctx, shop, live);
+        }),
     );
   },
 });
@@ -80,14 +83,45 @@ export const search = query({
       )
       .take(25);
     return await Promise.all(
-      shops.map(async (shop) => {
-        const deals = await ctx.db
-          .query("deals")
-          .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
-          .collect();
-        return shopOut(ctx, shop, deals.filter((d) => d.active && d.endsAt > now));
-      }),
+      shops
+        .filter(isApproved)
+        .map(async (shop) => {
+          const deals = await ctx.db
+            .query("deals")
+            .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+            .collect();
+          return shopOut(ctx, shop, deals.filter((d) => d.active && d.endsAt > now));
+        }),
     );
+  },
+});
+
+/**
+ * One shop by slug, for the shop page. Approved shops are public; a shop still in
+ * review is returned only to its owner, which is what makes the preview possible.
+ */
+export const bySlug = query({
+  args: { slug: v.string() },
+  handler: async (ctx, { slug }) => {
+    const shop = await ctx.db
+      .query("shops")
+      .withIndex("by_slug", (q) => q.eq("slug", slug))
+      .unique();
+    if (!shop) return null;
+    const viewer = await viewerId(ctx);
+    if (!visibleTo(shop, viewer)) return null;
+
+    const now = Date.now();
+    const deals = await ctx.db
+      .query("deals")
+      .withIndex("by_shop", (q) => q.eq("shopId", shop._id))
+      .collect();
+    const live = deals.filter((d) => d.active && d.endsAt > now);
+    return {
+      ...(await shopOut(ctx, shop, live)),
+      status: shopStatus(shop),
+      rejectionReason: shop.rejectionReason ?? null,
+    };
   },
 });
 
@@ -140,6 +174,8 @@ export const post = mutation({
         tags: args.tags,
         phone: args.phone,
         ownerToken: args.ownerToken,
+        status: "pending",
+        submittedAt: Date.now(),
       }));
 
     await ctx.db.insert("deals", {
@@ -198,6 +234,10 @@ export const seed = mutation({
       const shopId = await ctx.db.insert("shops", {
         ...rest,
         ownerToken: "seed",
+        status: "approved",
+        submittedAt: now,
+        reviewedAt: now,
+        reviewedBy: "seed",
       });
       for (const deal of deals) {
         await ctx.db.insert("deals", {
@@ -224,7 +264,7 @@ export const catalogBySlug = query({
       .query("shops")
       .withIndex("by_slug", (q) => q.eq("slug", slug))
       .unique();
-    if (!shop) return [];
+    if (!shop || !isApproved(shop)) return [];
     const items = await ctx.db
       .query("catalogItems")
       .withIndex("by_shop", (q) => q.eq("shopId", shop._id))

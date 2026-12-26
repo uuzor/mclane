@@ -425,7 +425,7 @@ export async function applyTurn({ input, ctx, plan }) {
     const published = await rpc("shop.publish", { shopId });
     const code = answers.claimCode ? `\n\nDashboard code: ${answers.claimCode} — sign in at ${PUBLIC_BASE}/seller and enter it to manage this shop on the web.` : "";
     replies.push(
-      `You're live 🎉 ${published.name} is on the Bazaar map.\n\n${PUBLIC_BASE}/shop/${shopSlug}\n\nManage it any time at ${PUBLIC_BASE}/seller${code}`,
+      `${published.name} is submitted 🎉 A reviewer takes a quick look, usually the same day, and we message you when it is live.\n\nYou can keep adding items and photos meanwhile — manage it at ${PUBLIC_BASE}/seller${code}`,
     );
   } else if (plan.reply) {
     replies.unshift(plan.reply);

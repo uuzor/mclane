@@ -86,12 +86,30 @@ app still runs, but it reads the bundled sample data instead of live tables.
 | `VITE_MAPBOX_TOKEN` | Map tiles. Without it the map uses the keyless fallback style |
 | `BETTER_AUTH_URL` | Public origin of a deployed app, so sign-in accepts its own host |
 | `DATABASE_URL` | Postgres for auth sessions. Falls back to embedded PGLite |
+| `ADMIN_EMAILS` | Comma-separated emails allowed into `/admin/shops`. Convex deployment variable |
 | `GEMINI_API_KEY`, `TOKENROUTER_API_KEY`, `ASSEMBLYAI_API_KEY`, `COMPOSIO_API_KEY` | WhatsApp agent models, transcription and WhatsApp transport |
 
 ### Demo shop
 
 Sign in with `adeola@bazaar.test` / `bazaar-test-123` to see the seller side. The shop is
 `/shop/adeola-fabrics`; the buyer side needs no account.
+
+### Shop review
+
+Every shop starts as `pending` and is invisible on the map, in search, on its page and in
+`/catalog` until an admin approves it. The seller still sees it, with an "in review" banner and a
+preview link, and the bot says the shop is submitted rather than live.
+
+Set the reviewers on the Convex deployment, then open `/admin/shops` while signed in as one of
+them:
+
+```bash
+npx convex env set ADMIN_EMAILS "you@example.com,teammate@example.com"
+```
+
+The queue shows waiting shops with their photos, catalog, address and WhatsApp thread. Approving
+publishes the shop everywhere at once; rejecting needs a reason, which the seller sees on their
+dashboard. Every decision is written to `moderationEvents` and listed under "Recent decisions".
 
 Accounts live in the app database. On a single server (local dev, the preview host) the embedded
 PGlite instance is enough. On serverless hosting each instance starts with its own empty database, so
@@ -122,7 +140,7 @@ npx vercel deploy --prebuilt --prod --yes
 ## Tests
 
 ```bash
-npm test          # app, 197 tests
+npm test          # app, 198 tests
 npm run agent:test  # WhatsApp agent, 59 tests
 npm run typecheck
 ```
@@ -130,7 +148,7 @@ npm run typecheck
 ## Layout
 
 ```
-src/routes/       pages: feed, map, shop, bookings, seller dashboard
+src/routes/       pages: feed, map, shop, bookings, seller dashboard, admin review
 src/components/   UI, map canvas, cards, sheets
 src/lib/          data layer, Convex client, auth, mapbox resolution
 convex/           schema and functions, deployed separately

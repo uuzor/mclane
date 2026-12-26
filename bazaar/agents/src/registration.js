@@ -42,7 +42,7 @@ export const QUESTIONS = {
   photos: "Send 2 or 3 photos of the shop — the front, the shelves, whatever shows what you sell.",
   video:
     "Last step: send a 15–30 second video walking around the shop. Reply SKIP if you'd rather not.",
-  confirm: "Thanks! Reply PUBLISH to go live, or EDIT to change something.",
+  confirm: "Thanks! Reply PUBLISH to submit for review, or EDIT to change something.",
 };
 
 const KIND_WORDS = {

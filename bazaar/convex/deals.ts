@@ -1,10 +1,14 @@
 import { internalMutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { dealSource } from "./schema";
+import { viewerId, visibleTo } from "./lib/moderation";
 
 export const live = query({
   args: { shopId: v.id("shops") },
   handler: async (ctx, { shopId }) => {
+    const shop = await ctx.db.get(shopId);
+    if (!shop || !visibleTo(shop, await viewerId(ctx))) return [];
+
     const now = Date.now();
     const deals = await ctx.db
       .query("deals")
