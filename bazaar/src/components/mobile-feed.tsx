@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Clock3, Search, Star } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { Mark } from "@/components/brand";
 import { AccountChip } from "@/components/account-chip";
 import { ShopCard } from "@/components/shop-card";
@@ -132,7 +133,9 @@ export function MobileFeed({
               <h2 className="text-sm font-semibold text-muted">
                 {deals.length} live {deals.length === 1 ? "deal" : "deals"} in {city.name}
               </h2>
-              <span className="text-xs text-faint">Sorted by discount</span>
+              <Link to="/deals" className="text-xs font-semibold text-orange underline">
+                All offers
+              </Link>
             </div>
             <div className="flex flex-col gap-2">
               {deals.map(({ shop, deal }) => (

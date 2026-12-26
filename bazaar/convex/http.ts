@@ -7,7 +7,8 @@ const http = httpRouter();
 
 /**
  * POST /deals — a sheet, messaging bot or agent publishes a deal.
- * Body: { shopSlug, title, detail?, pct, endsAt } (endsAt = epoch ms).
+ * Body: { shopSlug, title, detail?, pct, endsAt, itemNames?, minQty? } (endsAt = epoch ms).
+ * `itemNames` scopes the discount to named catalog items; omit it for a shop-wide deal.
  * Auth: `x-bazaar-key` must match the BAZAAR_WEBHOOK_KEY deployment env var.
  */
 http.route({
@@ -19,7 +20,15 @@ http.route({
       return new Response("unauthorized", { status: 401 });
     }
 
-    let body: { shopSlug?: string; title?: string; detail?: string; pct?: number; endsAt?: number };
+    let body: {
+      shopSlug?: string;
+      title?: string;
+      detail?: string;
+      pct?: number;
+      endsAt?: number;
+      itemNames?: string[];
+      minQty?: number;
+    };
     try {
       body = await request.json();
     } catch {
@@ -42,6 +51,8 @@ http.route({
         detail: body.detail ?? "",
         pct,
         endsAt,
+        ...(Array.isArray(body.itemNames) ? { itemNames: body.itemNames.map(String) } : {}),
+        ...(Number.isFinite(Number(body.minQty)) ? { minQty: Number(body.minQty) } : {}),
       });
       return Response.json({ ok: true, id });
     } catch (error) {
@@ -55,7 +66,8 @@ http.route({
  * POST /agent — one RPC surface for the WhatsApp seller agent service.
  * Body: { op, args }. Auth: `x-agent-key` must match BAZAAR_AGENT_KEY.
  * Ops: context | touchChannel | inbound | outbound | session.save |
- *      shop.create | catalog.upsert | catalog.setAvailability | shop.publish
+ *      shop.create | catalog.upsert | catalog.setAvailability | shop.publish |
+ *      deal.end | outbound.claim | outbound.sent | outbound.failed
  */
 http.route({
   path: "/agent",
@@ -108,6 +120,26 @@ http.route({
               body: args.body,
             }),
           );
+        case "outbound.claim":
+          return Response.json(
+            await ctx.runMutation(internal.agent.claimOutboundMessages, {
+              limit: args.limit ?? 10,
+            }),
+          );
+        case "outbound.sent":
+          return Response.json(
+            await ctx.runMutation(internal.agent.outboundSent, {
+              id: args.id,
+              provider: args.provider ?? "unknown",
+            }),
+          );
+        case "outbound.failed":
+          return Response.json(
+            await ctx.runMutation(internal.agent.outboundFailed, {
+              id: args.id,
+              error: args.error ?? "unknown error",
+            }),
+          );
         case "session.save":
           return Response.json(
             await ctx.runMutation(internal.agent.saveSession, {
@@ -156,6 +188,13 @@ http.route({
         case "shop.purge":
           return Response.json(
             await ctx.runMutation(internal.agent.purgeWaShop, { shopId: args.shopId }),
+          );
+        case "deal.end":
+          return Response.json(
+            await ctx.runMutation(internal.deals.endFromWebhook, {
+              shopSlug: args.shopSlug,
+              dealId: args.dealId,
+            }),
           );
         case "shop.publish":
           return Response.json(
